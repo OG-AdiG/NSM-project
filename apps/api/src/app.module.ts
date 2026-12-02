@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule as NestScheduleModule } from '@nestjs/schedule';
+import { AdminModule } from './admin/admin.module';
 import { ArtistsModule } from './artists/artists.module';
 import { AuthModule } from './auth/auth.module';
+import { DocumentsModule } from './documents/documents.module';
 import { HealthModule } from './health/health.module';
 import { MailModule } from './mail/mail.module';
 import { PaymentsModule } from './payments/payments.module';
@@ -30,6 +32,8 @@ import { SubmissionsModule } from './submissions/submissions.module';
     ScheduleModule,
     SessionsModule,
     PaymentsModule,
+    DocumentsModule,
+    AdminModule,
     HealthModule,
   ],
 })

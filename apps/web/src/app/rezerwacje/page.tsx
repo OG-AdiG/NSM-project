@@ -12,22 +12,36 @@ import {
   SessionType,
 } from '@nsm/shared';
 import { PageHero } from '@/components/page-hero';
+import {
+  SessionDocumentDto,
+  SessionDocumentsPanel,
+} from '@/components/session-documents';
+import { SessionReschedulePanel } from '@/components/session-reschedule';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getAccessToken, getStoredUser } from '@/lib/auth-storage';
 
 type SessionRow = {
   id: string;
+  artistId: string;
   startsAt: string;
   endsAt: string;
   status: SessionStatus;
   type: SessionType;
   sessionIndex: number;
   canPayDeposit?: boolean;
+  canCancel?: boolean;
+  canReschedule?: boolean;
+  changeWindowHours?: number;
+  changeDeadlineAt?: string | null;
   depositAmountPln?: number | null;
   depositExpiresAt?: string | null;
   depositStatus?: DepositPaymentStatus | null;
   depositPaidAt?: string | null;
+  documents?: SessionDocumentDto[];
+  documentsMissingCount?: number;
+  documentsComplete?: boolean;
   artist?: {
+    id?: string;
     artistProfile?: { displayName: string } | null;
     firstName: string | null;
     lastName: string | null;
@@ -54,6 +68,7 @@ function ReservationsContent() {
   const [role, setRole] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [rescheduleId, setRescheduleId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const token = getAccessToken();
@@ -266,6 +281,21 @@ function ReservationsContent() {
                             Zadatek opłacony {new Date(s.depositPaidAt).toLocaleString('pl-PL')}
                           </p>
                         ) : null}
+                        {s.status === 'CONFIRMED' && (s.documentsMissingCount ?? 0) > 0 ? (
+                          <p className="mt-2 text-xs text-ink-muted">
+                            Dokumenty: brakuje {s.documentsMissingCount} (nie blokuje sesji)
+                          </p>
+                        ) : null}
+                        {s.status === 'CONFIRMED' &&
+                        role === 'CLIENT' &&
+                        !s.canCancel &&
+                        s.changeDeadlineAt ? (
+                          <p className="mt-2 text-xs text-ink-muted">
+                            Samodzielna zmiana/odwołanie była możliwa do{' '}
+                            {new Date(s.changeDeadlineAt).toLocaleString('pl-PL')} (okno{' '}
+                            {s.changeWindowHours ?? 48} h). Skontaktuj się ze studiem.
+                          </p>
+                        ) : null}
                         {s.submission ? (
                           <Link
                             href={`/zgloszenia/${s.submission.id}`}
@@ -273,6 +303,35 @@ function ReservationsContent() {
                           >
                             Zgłoszenie
                           </Link>
+                        ) : null}
+                        {rescheduleId === s.id ? (
+                          <SessionReschedulePanel
+                            sessionId={s.id}
+                            artistId={s.artistId}
+                            currentStartsAt={s.startsAt}
+                            currentEndsAt={s.endsAt}
+                            onCancelEdit={() => setRescheduleId(null)}
+                            onDone={async () => {
+                              setRescheduleId(null);
+                              await load();
+                            }}
+                          />
+                        ) : null}
+                        {s.documents &&
+                        s.documents.length > 0 &&
+                        (s.status === 'CONFIRMED' ||
+                          s.status === 'AWAITING_DEPOSIT' ||
+                          s.status === 'COMPLETED') ? (
+                          <SessionDocumentsPanel
+                            sessionId={s.id}
+                            documents={s.documents}
+                            role={role}
+                            highlight={s.status === 'CONFIRMED'}
+                            editable={
+                              s.status === 'CONFIRMED' || s.status === 'AWAITING_DEPOSIT'
+                            }
+                            onChanged={load}
+                          />
                         ) : null}
                       </div>
                       <div className="flex flex-wrap gap-3">
@@ -286,7 +345,19 @@ function ReservationsContent() {
                             {busy === s.id ? 'Przekierowuję…' : 'Zapłać zadatek'}
                           </button>
                         ) : null}
-                        {s.status !== 'CANCELLED' && s.status !== 'COMPLETED' ? (
+                        {s.canReschedule ? (
+                          <button
+                            type="button"
+                            disabled={busy === s.id}
+                            onClick={() =>
+                              setRescheduleId((cur) => (cur === s.id ? null : s.id))
+                            }
+                            className="btn-text text-xs"
+                          >
+                            {rescheduleId === s.id ? 'Zamknij zmianę' : 'Zmień termin'}
+                          </button>
+                        ) : null}
+                        {s.canCancel ? (
                           <button
                             type="button"
                             disabled={busy === s.id}

@@ -70,6 +70,24 @@ Zgodnie z założeniami z rozdziału 1.7 pracy.
 - Wielosesyjność: `sessionIndex` + `sessionCount` ze zgłoszenia (`GET /sessions/project/:submissionId`).
 - UI: `/grafik`, `/rezerwacje`, panel rezerwacji na zgłoszeniu ACCEPTED.
 
+## Panel administratora (FR-26–28)
+
+- UI: `/admin`, `/admin/artysci`, `/admin/kalkulator`, `/admin/kalendarz` (tylko `ADMIN`).
+- Artyści: `GET/POST /admin/artists`, `PATCH /admin/artists/:userId` — konto ARTIST + `ArtistProfile` (+ `hourlyRatePln`, `active`), domyślny grafik pon–pt.
+- Kalkulator: tabela `PricingSettings` (singleton); `GET /pricing/settings` (public), `GET/PUT /admin/pricing`; `POST /pricing/estimate` i wycena przy zgłoszeniu czytają DB.
+- Kalendarz: `GET /admin/calendar?from&to&artistId=` — sesje aktywne w zakresie, filtr artysty.
+
+## Zmiana / odwołanie (FR-17)
+
+- Okno klienta: `SESSION_CHANGE_MIN_HOURS` (domyślnie 48) przed `startsAt`.
+- `AWAITING_DEPOSIT`: klient może anulować/przełożyć zawsze (hold zadatku).
+- `CONFIRMED`: klient tylko w oknie; ARTIST sesji i ADMIN omijają.
+- Anulowanie: `PATCH /sessions/:id/cancel` (jak wcześniej + polityka).
+- Zmiana terminu: `PATCH /sessions/:id/reschedule` `{ startsAt, endsAt }` — ten sam rekord, EXCLUDE.
+- Sloty przy przełożeniu: `GET /artists/:id/slots?...&excludeSessionId=` (bieżąca sesja nie blokuje siebie).
+- Odpowiedź sesji: `canCancel`, `canReschedule`, `changeWindowHours`, `changeDeadlineAt`.
+- Zadatek (przeniesienie / przepadek) = FR-20 — poza tym zakresem.
+
 ## Zadatek Stripe (FR-19)
 
 - Kwota z env: `DEPOSIT_PERCENT` + `DEPOSIT_MIN_PLN` (domyślnie 30% / min 100 zł) od `finalPricePln`; bez wyceny → minimum.

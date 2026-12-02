@@ -90,17 +90,24 @@ export class ScheduleController {
   @ApiQuery({ name: 'from', required: true })
   @ApiQuery({ name: 'to', required: true })
   @ApiQuery({ name: 'durationMinutes', required: false })
+  @ApiQuery({
+    name: 'excludeSessionId',
+    required: false,
+    description: 'Przy zmianie terminu — nie traktuj tej sesji jako zajętej (FR-17)',
+  })
   getSlots(
     @Param('artistId') artistId: string,
     @Query('from') from: string,
     @Query('to') to: string,
     @Query('durationMinutes') durationMinutes?: string,
+    @Query('excludeSessionId') excludeSessionId?: string,
   ) {
     return this.schedule.getFreeSlots(
       artistId,
       from,
       to,
       durationMinutes ? Number(durationMinutes) : 120,
+      excludeSessionId,
     );
   }
 }

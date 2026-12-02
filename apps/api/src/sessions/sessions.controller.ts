@@ -7,6 +7,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AuthUser } from '../auth/types';
 import { CreateSessionDto } from './dto/create-session.dto';
+import { RescheduleSessionDto } from './dto/reschedule-session.dto';
 import { SessionsService } from './sessions.service';
 
 @ApiTags('sessions')
@@ -43,9 +44,27 @@ export class SessionsController {
   }
 
   @Patch(':id/cancel')
-  @ApiOperation({ summary: 'Anulowanie sesji' })
+  @ApiOperation({
+    summary: 'Anulowanie sesji (FR-17)',
+    description:
+      'Klient: w oknie SESSION_CHANGE_MIN_HOURS przed startem (albo przy AWAITING_DEPOSIT). Artysta/admin: zawsze.',
+  })
   cancel(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.sessions.cancel(user, id);
+  }
+
+  @Patch(':id/reschedule')
+  @Roles(Role.CLIENT, Role.ARTIST, Role.ADMIN)
+  @ApiOperation({
+    summary: 'Zmiana terminu sesji (FR-17)',
+    description: 'Aktualizuje startsAt/endsAt tego samego rekordu; te same reguły okna co anulowanie.',
+  })
+  reschedule(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: RescheduleSessionDto,
+  ) {
+    return this.sessions.reschedule(user, id, dto);
   }
 
   @Patch(':id/confirm')

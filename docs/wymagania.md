@@ -15,7 +15,7 @@
 
 ## Priorytety
 
-- **Wysoki** – MVP (od zgłoszenia do zadatku i sesji)
+- **Wysoki** – ścieżka podstawowa (od zgłoszenia do zadatku i sesji)
 - **Średni** – wygoda / właściciel
 - **Niski** – rozszerzenia (FR-36–FR-40)
 
@@ -48,7 +48,7 @@
 - [x] FR-14 Wolne terminy *(wysoki)*
 - [x] FR-15 Rezerwacja bez kolizji (exclusion constraint) *(wysoki)*
 - [x] FR-16 Projekty wieloetapowe *(wysoki)*
-- [ ] FR-17 Zmiana / odwołanie wg reguł *(wysoki)*
+- [x] FR-17 Zmiana / odwołanie wg reguł *(wysoki)* — okno `SESSION_CHANGE_MIN_HOURS` (48); klient twardy blok poza oknem; ARTIST/ADMIN omija; `PATCH .../reschedule`
 - [ ] FR-18 Przypomnienia e-mail/push *(średni)*
 
 ### Płatności
@@ -59,16 +59,16 @@
 
 ### Dokumenty
 
-- [ ] FR-22 Zgoda na zabieg (wersja + data) *(wysoki)*
-- [ ] FR-23 Ankieta zdrowotna (ograniczony dostęp) *(wysoki)*
+- [x] FR-22 Zgoda na zabieg (wersja + data) *(wysoki)* — upload PDF/skanu lub „na miejscu”; `templateVersion` + data
+- [x] FR-23 Ankieta zdrowotna (ograniczony dostęp) *(wysoki)* — ten sam mechanizm; podgląd: klient / artysta sesji / ADMIN
 - [ ] FR-24 Weryfikacja pełnoletności *(średni)*
 - [ ] FR-25 Historia klienta *(średni)*
 
 ### Panel administratora
 
-- [ ] FR-26 Artyści *(wysoki)*
-- [ ] FR-27 Usługi / parametry kalkulatora *(wysoki)*
-- [ ] FR-28 Kalendarz wszystkich artystów *(wysoki)*
+- [x] FR-26 Artyści *(wysoki)* — `/admin/artysci`: konta, profile, style, stawka, aktywność
+- [x] FR-27 Usługi / parametry kalkulatora *(wysoki)* — `PricingSettings` + `/admin/kalkulator`
+- [x] FR-28 Kalendarz wszystkich artystów *(wysoki)* — `/admin/kalendarz` + filtr artysty
 - [ ] FR-29 Reguły (zadatek, okna odwołań, przypomnienia) *(średni)*
 - [ ] FR-30 Statystyki i raporty *(średni)*
 

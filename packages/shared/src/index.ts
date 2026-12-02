@@ -173,6 +173,25 @@ export const WEEKDAY_LABELS: Record<number, string> = {
 /** Domyślna długość slotu (min) */
 export const DEFAULT_SLOT_MINUTES = 120;
 
+/**
+ * Minimalny czas przed startem sesji (godziny), w którym klient może
+ * samodzielnie zmienić / odwołać termin (FR-17, SC-4). Staff omija okno.
+ */
+export const DEFAULT_SESSION_CHANGE_MIN_HOURS = 48;
+
+/** Czy od startu sesji dzieli nas ≥ okno godzin */
+export function isWithinSessionChangeWindow(
+  startsAt: Date | string,
+  minHours = DEFAULT_SESSION_CHANGE_MIN_HOURS,
+  now = new Date(),
+): boolean {
+  const start = typeof startsAt === 'string' ? new Date(startsAt) : startsAt;
+  if (Number.isNaN(start.getTime())) return false;
+  const safeHours =
+    Number.isFinite(minHours) && minHours >= 0 ? minHours : DEFAULT_SESSION_CHANGE_MIN_HOURS;
+  return start.getTime() - now.getTime() >= safeHours * 60 * 60 * 1000;
+}
+
 /** Status płatności zadatku (FR-19) */
 export const DEPOSIT_PAYMENT_STATUSES = ['PENDING', 'PAID', 'EXPIRED', 'FAILED'] as const;
 export type DepositPaymentStatus = (typeof DEPOSIT_PAYMENT_STATUSES)[number];
@@ -198,6 +217,42 @@ export function estimateDepositPln(
   return Math.max(safeMin, Math.round((finalPricePln * safePercent) / 100));
 }
 
+/** Typy dokumentów sesji (FR-22 / FR-23) */
+export const SESSION_DOCUMENT_TYPES = ['CONSENT', 'HEALTH_QUESTIONNAIRE'] as const;
+export type SessionDocumentType = (typeof SESSION_DOCUMENT_TYPES)[number];
+
+export const SESSION_DOCUMENT_TYPE_LABELS: Record<SessionDocumentType, string> = {
+  CONSENT: 'Zgoda na zabieg',
+  HEALTH_QUESTIONNAIRE: 'Ankieta zdrowotna',
+};
+
+export const SESSION_DOCUMENT_STATUSES = [
+  'MISSING',
+  'UPLOADED',
+  'ON_SITE',
+  'RECEIVED_ON_SITE',
+] as const;
+export type SessionDocumentStatus = (typeof SESSION_DOCUMENT_STATUSES)[number];
+
+export const SESSION_DOCUMENT_STATUS_LABELS: Record<SessionDocumentStatus, string> = {
+  MISSING: 'Brak',
+  UPLOADED: 'Przesłano',
+  ON_SITE: 'Na miejscu',
+  RECEIVED_ON_SITE: 'Odebrane na miejscu',
+};
+
+/** Aktualne wersje wzorów PDF (metadane FR-22) */
+export const SESSION_DOCUMENT_TEMPLATE_VERSIONS: Record<SessionDocumentType, string> = {
+  CONSENT: 'consent-v2026-01',
+  HEALTH_QUESTIONNAIRE: 'health-questionnaire-v2026-01',
+};
+
+/** Limity uploadu podpisanych dokumentów sesji */
+export const SESSION_DOCUMENT_FILE = {
+  maxBytes: 10 * 1024 * 1024,
+  allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'] as const,
+} as const;
+
 export type PriceEstimateInput = {
   size: string;
   style: string;
@@ -212,65 +267,115 @@ export type PriceEstimate = {
   breakdown: string[];
 };
 
-/** Kalkulator widełek (FR-09) — reguły orientacyjne, parametry admina w FR-27 */
-export function estimateTattooPrice(input: PriceEstimateInput): PriceEstimate {
+/** Parametry kalkulatora (FR-27) — domyślne + nadpisywane z API */
+export type PricingParams = {
+  sizeBaseSmall: number;
+  sizeBaseMedium: number;
+  sizeBaseLarge: number;
+  sizeBaseSleeve: number;
+  sizeBaseDefault: number;
+  colorMult: number;
+  styleMultipliers: Record<string, number>;
+  partHardMult: number;
+  partLargeMult: number;
+  sessionsHighPln: number;
+  sessionsMidPln: number;
+};
+
+export const DEFAULT_PRICING_PARAMS: PricingParams = {
+  sizeBaseSmall: 250,
+  sizeBaseMedium: 450,
+  sizeBaseLarge: 800,
+  sizeBaseSleeve: 1200,
+  sizeBaseDefault: 350,
+  colorMult: 1.2,
+  styleMultipliers: {
+    realizm: 1.45,
+    blackwork: 1.25,
+    tradycyjny: 1.2,
+    neotradicional: 1.2,
+    fineline: 1.05,
+    minimal: 1.05,
+    botaniczny: 1.15,
+    geometryczny: 1.15,
+  },
+  partHardMult: 1.15,
+  partLargeMult: 1.1,
+  sessionsHighPln: 1500,
+  sessionsMidPln: 900,
+};
+
+/** Kalkulator widełek (FR-09) — parametry z FR-27 */
+export function estimateTattooPrice(
+  input: PriceEstimateInput,
+  params: PricingParams = DEFAULT_PRICING_PARAMS,
+): PriceEstimate {
   const size = input.size.toLowerCase();
   const style = input.style.toLowerCase();
   const part = input.bodyPart.toLowerCase();
   const breakdown: string[] = [];
 
-  let base = 350;
+  let base = params.sizeBaseDefault;
   if (size.includes('mały') || size.includes('do 5')) {
-    base = 250;
-    breakdown.push('Rozmiar mały: baza 250 zł');
+    base = params.sizeBaseSmall;
+    breakdown.push(`Rozmiar mały: baza ${base} zł`);
   } else if (size.includes('średni') || size.includes('5–15') || size.includes('5-15')) {
-    base = 450;
-    breakdown.push('Rozmiar średni: baza 450 zł');
+    base = params.sizeBaseMedium;
+    breakdown.push(`Rozmiar średni: baza ${base} zł`);
   } else if (size.includes('rękaw') || size.includes('większa')) {
-    base = 1200;
-    breakdown.push('Duża powierzchnia / rękaw: baza 1200 zł');
+    base = params.sizeBaseSleeve;
+    breakdown.push(`Duża powierzchnia / rękaw: baza ${base} zł`);
   } else if (size.includes('duży') || size.includes('powyżej')) {
-    base = 800;
-    breakdown.push('Rozmiar duży: baza 800 zł');
+    base = params.sizeBaseLarge;
+    breakdown.push(`Rozmiar duży: baza ${base} zł`);
   } else {
-    breakdown.push('Rozmiar niestandardowy: baza 350 zł');
+    breakdown.push(`Rozmiar niestandardowy: baza ${base} zł`);
   }
 
   let styleMult = 1;
-  if (style.includes('realizm')) {
-    styleMult = 1.45;
-    breakdown.push('Styl realizm: +45%');
-  } else if (style.includes('blackwork')) {
-    styleMult = 1.25;
-    breakdown.push('Styl blackwork: +25%');
-  } else if (style.includes('neo') || style.includes('tradyc')) {
-    styleMult = 1.2;
-    breakdown.push('Styl tradycyjny/neo: +20%');
-  } else if (style.includes('fineline') || style.includes('minimal')) {
-    styleMult = 1.05;
-    breakdown.push('Styl fineline/minimal: +5%');
-  } else if (style.includes('botanic') || style.includes('geometr')) {
-    styleMult = 1.15;
-    breakdown.push('Styl botaniczny/geometryczny: +15%');
+  let matched: string | null = null;
+  for (const [key, mult] of Object.entries(params.styleMultipliers)) {
+    if (style.includes(key.toLowerCase())) {
+      styleMult = mult;
+      matched = key;
+      break;
+    }
   }
+  if (!matched) {
+    if (style.includes('neo') || style.includes('tradyc')) {
+      styleMult = params.styleMultipliers.tradycyjny ?? 1.2;
+      matched = 'tradycyjny/neo';
+    } else if (style.includes('botanic') || style.includes('geometr')) {
+      styleMult = params.styleMultipliers.botaniczny ?? 1.15;
+      matched = 'botaniczny/geometryczny';
+    }
+  }
+  if (matched && styleMult !== 1) breakdown.push(`Styl ${matched}: ×${styleMult}`);
 
-  let colorMult = input.colorMode === 'COLOR' ? 1.2 : 1;
-  if (input.colorMode === 'COLOR') breakdown.push('Kolor: +20%');
+  const colorMult = input.colorMode === 'COLOR' ? params.colorMult : 1;
+  if (input.colorMode === 'COLOR') breakdown.push(`Kolor: ×${params.colorMult}`);
   else breakdown.push('Czerń/szarość: bez dopłaty');
 
   let partMult = 1;
-  if (part.includes('żeb') || part.includes('szyj') || part.includes('uch') || part.includes('dłoń') || part.includes('kostk')) {
-    partMult = 1.15;
-    breakdown.push('Miejsce trudniejsze technicznie: +15%');
+  if (
+    part.includes('żeb') ||
+    part.includes('szyj') ||
+    part.includes('uch') ||
+    part.includes('dłoń') ||
+    part.includes('kostk')
+  ) {
+    partMult = params.partHardMult;
+    breakdown.push(`Miejsce trudniejsze technicznie: ×${params.partHardMult}`);
   } else if (part.includes('plec') || part.includes('klatk') || part.includes('udo')) {
-    partMult = 1.1;
-    breakdown.push('Większa okolica: +10%');
+    partMult = params.partLargeMult;
+    breakdown.push(`Większa okolica: ×${params.partLargeMult}`);
   }
 
   const mid = Math.round(base * styleMult * colorMult * partMult);
-  const minPln = Math.round(mid * 0.85 / 10) * 10;
-  const maxPln = Math.round(mid * 1.25 / 10) * 10;
-  const suggestedSessions = maxPln >= 1500 ? 3 : maxPln >= 900 ? 2 : 1;
+  const minPln = Math.round((mid * 0.85) / 10) * 10;
+  const maxPln = Math.round((mid * 1.25) / 10) * 10;
+  const suggestedSessions =
+    maxPln >= params.sessionsHighPln ? 3 : maxPln >= params.sessionsMidPln ? 2 : 1;
 
   return { minPln, maxPln, suggestedSessions, breakdown };
 }

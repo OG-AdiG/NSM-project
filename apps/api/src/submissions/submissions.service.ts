@@ -10,11 +10,12 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, Role, SessionStatus, SessionType, SubmissionStatus } from '@prisma/client';
 import { MailService } from '../mail/mail.service';
 import { PaymentsService } from '../payments/payments.service';
-import { estimateTattooPrice } from '../pricing/estimate';
+import { PricingService } from '../pricing/pricing.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { REFERENCE_PHOTO } from '../storage/photo-limits';
 import { StorageService } from '../storage/storage.service';
-import { AuthUser } from '../auth/types';import { AssignArtistDto } from './dto/assign-artist.dto';
+import { AuthUser } from '../auth/types';
+import { AssignArtistDto } from './dto/assign-artist.dto';
 import { CreateMessageDto } from './dto/create-message.dto';
 import { CreateQuoteDto } from './dto/create-quote.dto';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
@@ -73,6 +74,7 @@ export class SubmissionsService {
     private readonly mail: MailService,
     private readonly config: ConfigService,
     private readonly payments: PaymentsService,
+    private readonly pricing: PricingService,
   ) {
     this.webUrl = this.config.get<string>('WEB_URL', 'http://localhost:3000');
   }
@@ -92,7 +94,7 @@ export class SubmissionsService {
       await this.assertActiveArtist(dto.preferredArtistId);
     }
 
-    const estimate = estimateTattooPrice({
+    const estimate = await this.pricing.estimate({
       size: dto.size,
       style: dto.style,
       colorMode: dto.colorMode,

@@ -1,4 +1,5 @@
-/** Kalkulator FR-09 — spójny z @nsm/shared estimateTattooPrice */
+/** Kalkulator FR-09 — parametry z FR-27 (PricingSettings) */
+import { DEFAULT_PRICING_PARAMS, PricingParams } from './pricing-params';
 
 export type EstimateInput = {
   size: string;
@@ -14,49 +15,58 @@ export type PriceEstimate = {
   breakdown: string[];
 };
 
-export function estimateTattooPrice(input: EstimateInput): PriceEstimate {
+export function estimateTattooPrice(
+  input: EstimateInput,
+  params: PricingParams = DEFAULT_PRICING_PARAMS,
+): PriceEstimate {
   const size = input.size.toLowerCase();
   const style = input.style.toLowerCase();
   const part = input.bodyPart.toLowerCase();
   const breakdown: string[] = [];
 
-  let base = 350;
+  let base = params.sizeBaseDefault;
   if (size.includes('mały') || size.includes('do 5')) {
-    base = 250;
-    breakdown.push('Rozmiar mały: baza 250 zł');
+    base = params.sizeBaseSmall;
+    breakdown.push(`Rozmiar mały: baza ${base} zł`);
   } else if (size.includes('średni') || size.includes('5–15') || size.includes('5-15')) {
-    base = 450;
-    breakdown.push('Rozmiar średni: baza 450 zł');
+    base = params.sizeBaseMedium;
+    breakdown.push(`Rozmiar średni: baza ${base} zł`);
   } else if (size.includes('rękaw') || size.includes('większa')) {
-    base = 1200;
-    breakdown.push('Duża powierzchnia / rękaw: baza 1200 zł');
+    base = params.sizeBaseSleeve;
+    breakdown.push(`Duża powierzchnia / rękaw: baza ${base} zł`);
   } else if (size.includes('duży') || size.includes('powyżej')) {
-    base = 800;
-    breakdown.push('Rozmiar duży: baza 800 zł');
+    base = params.sizeBaseLarge;
+    breakdown.push(`Rozmiar duży: baza ${base} zł`);
   } else {
-    breakdown.push('Rozmiar niestandardowy: baza 350 zł');
+    breakdown.push(`Rozmiar niestandardowy: baza ${base} zł`);
   }
 
   let styleMult = 1;
-  if (style.includes('realizm')) {
-    styleMult = 1.45;
-    breakdown.push('Styl realizm: +45%');
-  } else if (style.includes('blackwork')) {
-    styleMult = 1.25;
-    breakdown.push('Styl blackwork: +25%');
-  } else if (style.includes('neo') || style.includes('tradyc')) {
-    styleMult = 1.2;
-    breakdown.push('Styl tradycyjny/neo: +20%');
-  } else if (style.includes('fineline') || style.includes('minimal')) {
-    styleMult = 1.05;
-    breakdown.push('Styl fineline/minimal: +5%');
-  } else if (style.includes('botanic') || style.includes('geometr')) {
-    styleMult = 1.15;
-    breakdown.push('Styl botaniczny/geometryczny: +15%');
+  let matchedStyle: string | null = null;
+  for (const [key, mult] of Object.entries(params.styleMultipliers)) {
+    if (style.includes(key.toLowerCase())) {
+      styleMult = mult;
+      matchedStyle = key;
+      break;
+    }
+  }
+  // legacy aliases
+  if (matchedStyle == null) {
+    if (style.includes('neo') || style.includes('tradyc')) {
+      styleMult = params.styleMultipliers.tradycyjny ?? params.styleMultipliers.neotradicional ?? 1.2;
+      matchedStyle = 'tradycyjny/neo';
+    } else if (style.includes('botanic') || style.includes('geometr')) {
+      styleMult =
+        params.styleMultipliers.botaniczny ?? params.styleMultipliers.geometryczny ?? 1.15;
+      matchedStyle = 'botaniczny/geometryczny';
+    }
+  }
+  if (matchedStyle && styleMult !== 1) {
+    breakdown.push(`Styl ${matchedStyle}: ×${styleMult}`);
   }
 
-  const colorMult = input.colorMode === 'COLOR' ? 1.2 : 1;
-  if (input.colorMode === 'COLOR') breakdown.push('Kolor: +20%');
+  const colorMult = input.colorMode === 'COLOR' ? params.colorMult : 1;
+  if (input.colorMode === 'COLOR') breakdown.push(`Kolor: ×${params.colorMult}`);
   else breakdown.push('Czerń/szarość: bez dopłaty');
 
   let partMult = 1;
@@ -67,17 +77,18 @@ export function estimateTattooPrice(input: EstimateInput): PriceEstimate {
     part.includes('dłoń') ||
     part.includes('kostk')
   ) {
-    partMult = 1.15;
-    breakdown.push('Miejsce trudniejsze technicznie: +15%');
+    partMult = params.partHardMult;
+    breakdown.push(`Miejsce trudniejsze technicznie: ×${params.partHardMult}`);
   } else if (part.includes('plec') || part.includes('klatk') || part.includes('udo')) {
-    partMult = 1.1;
-    breakdown.push('Większa okolica: +10%');
+    partMult = params.partLargeMult;
+    breakdown.push(`Większa okolica: ×${params.partLargeMult}`);
   }
 
   const mid = Math.round(base * styleMult * colorMult * partMult);
   const minPln = Math.round((mid * 0.85) / 10) * 10;
   const maxPln = Math.round((mid * 1.25) / 10) * 10;
-  const suggestedSessions = maxPln >= 1500 ? 3 : maxPln >= 900 ? 2 : 1;
+  const suggestedSessions =
+    maxPln >= params.sessionsHighPln ? 3 : maxPln >= params.sessionsMidPln ? 2 : 1;
 
   return { minPln, maxPln, suggestedSessions, breakdown };
 }

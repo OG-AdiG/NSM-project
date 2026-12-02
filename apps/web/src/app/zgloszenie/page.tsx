@@ -7,8 +7,10 @@ import {
   BODY_PART_OPTIONS,
   COLOR_MODE_LABELS,
   COLOR_MODES,
+  DEFAULT_PRICING_PARAMS,
   DEFAULT_SLOT_MINUTES,
   estimateTattooPrice,
+  PricingParams,
   REFERENCE_PHOTO,
   SIZE_OPTIONS,
   STYLE_OPTIONS,
@@ -59,6 +61,7 @@ export default function NewSubmissionPage() {
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [pricingParams, setPricingParams] = useState<PricingParams>(DEFAULT_PRICING_PARAMS);
 
   const minDate = todayLocalIsoDate();
   const maxDate = useMemo(() => {
@@ -69,8 +72,8 @@ export default function NewSubmissionPage() {
 
   const estimate = useMemo(() => {
     if (!bodyPart.trim() || !size.trim() || !style.trim()) return null;
-    return estimateTattooPrice({ bodyPart, size, style, colorMode });
-  }, [bodyPart, size, style, colorMode]);
+    return estimateTattooPrice({ bodyPart, size, style, colorMode }, pricingParams);
+  }, [bodyPart, size, style, colorMode, pricingParams]);
 
   useEffect(() => {
     const token = getAccessToken();
@@ -81,6 +84,18 @@ export default function NewSubmissionPage() {
     apiFetch<Artist[]>('/artists')
       .then(setArtists)
       .catch(() => setArtists([]));
+    apiFetch<PricingParams>('/pricing/settings')
+      .then((s) =>
+        setPricingParams({
+          ...DEFAULT_PRICING_PARAMS,
+          ...s,
+          styleMultipliers: {
+            ...DEFAULT_PRICING_PARAMS.styleMultipliers,
+            ...(s.styleMultipliers ?? {}),
+          },
+        }),
+      )
+      .catch(() => setPricingParams(DEFAULT_PRICING_PARAMS));
   }, [router]);
 
   useEffect(() => {

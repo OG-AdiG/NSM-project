@@ -63,6 +63,12 @@ export class StorageService implements OnModuleInit {
     return `submissions/${submissionId}/${randomUUID()}-${safe}`;
   }
 
+  buildSessionDocumentKey(sessionId: string, docType: string, originalName: string) {
+    const safe = originalName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+    const typeSafe = docType.replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase();
+    return `sessions/${sessionId}/documents/${typeSafe}/${randomUUID()}-${safe}`;
+  }
+
   async uploadObject(key: string, body: Buffer, contentType: string) {
     if (!this.bucketReady) {
       await this.ensureBucket();

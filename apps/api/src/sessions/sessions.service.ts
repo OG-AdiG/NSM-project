@@ -5,11 +5,18 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma, Role, SessionStatus, SubmissionStatus } from '@prisma/client';
 import { AuthUser } from '../auth/types';
+import { DocumentsService } from '../documents/documents.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateSessionDto } from './dto/create-session.dto';
+import { RescheduleSessionDto } from './dto/reschedule-session.dto';
+import {
+  DEFAULT_SESSION_CHANGE_MIN_HOURS,
+  isWithinSessionChangeWindow,
+} from './session-change-policy';
 
 const sessionInclude = {
   artist: {
@@ -44,12 +51,70 @@ export class SessionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly payments: PaymentsService,
+    private readonly documents: DocumentsService,
+    private readonly config: ConfigService,
   ) {}
 
-  private enrichSession<T extends { deposits?: Array<{ status: string; amountPln: number; expiresAt: Date; paidAt: Date | null }>; status: SessionStatus; clientId: string }>(
+  private changeMinHours(): number {
+    const raw = Number(this.config.get<string>('SESSION_CHANGE_MIN_HOURS'));
+    if (Number.isFinite(raw) && raw >= 0) return raw;
+    return DEFAULT_SESSION_CHANGE_MIN_HOURS;
+  }
+
+  /**
+   * FR-17: klient w oknie (lub AWAITING_DEPOSIT); ARTIST sesji / ADMIN zawsze.
+   * Poza oknem klient dostaje twardy blok.
+   */
+  private canClientChangeOrCancel(
+    status: SessionStatus,
+    startsAt: Date,
+    minHours: number,
+  ): boolean {
+    if (status === SessionStatus.AWAITING_DEPOSIT) return true;
+    if (status !== SessionStatus.CONFIRMED) return false;
+    return isWithinSessionChangeWindow(startsAt, minHours);
+  }
+
+  private policyFlags(
     user: AuthUser,
-    row: T,
+    row: { status: SessionStatus; startsAt: Date; clientId: string; artistId: string },
   ) {
+    const minHours = this.changeMinHours();
+    const active =
+      row.status === SessionStatus.AWAITING_DEPOSIT ||
+      row.status === SessionStatus.CONFIRMED;
+    const staffBypass =
+      user.role === Role.ADMIN ||
+      (user.role === Role.ARTIST && user.id === row.artistId);
+    const clientOk =
+      user.role === Role.CLIENT &&
+      user.id === row.clientId &&
+      this.canClientChangeOrCancel(row.status, row.startsAt, minHours);
+    const allowed = active && (staffBypass || clientOk);
+    const deadlineMs = row.startsAt.getTime() - minHours * 60 * 60 * 1000;
+
+    return {
+      changeWindowHours: minHours,
+      changeDeadlineAt: new Date(deadlineMs).toISOString(),
+      canCancel: allowed,
+      canReschedule: allowed,
+    };
+  }
+
+  private enrichSession<
+    T extends {
+      deposits?: Array<{
+        status: string;
+        amountPln: number;
+        expiresAt: Date;
+        paidAt: Date | null;
+      }>;
+      status: SessionStatus;
+      clientId: string;
+      artistId: string;
+      startsAt: Date;
+    },
+  >(user: AuthUser, row: T) {
     const pending = row.deposits?.find((d) => d.status === 'PENDING');
     const paid = row.deposits?.find((d) => d.status === 'PAID');
     const deposit = pending ?? paid ?? row.deposits?.[0] ?? null;
@@ -65,7 +130,53 @@ export class SessionsService {
       depositExpiresAt: pending?.expiresAt?.toISOString() ?? null,
       depositStatus: deposit?.status ?? null,
       depositPaidAt: paid?.paidAt?.toISOString() ?? null,
+      ...this.policyFlags(user, row),
     };
+  }
+
+  private async enrichWithDocuments<
+    T extends {
+      id: string;
+      artistId: string;
+      clientId: string;
+      startsAt: Date;
+      deposits?: Array<{ status: string; amountPln: number; expiresAt: Date; paidAt: Date | null }>;
+      status: SessionStatus;
+    },
+  >(user: AuthUser, row: T) {
+    const base = this.enrichSession(user, row);
+    const docs = await this.documents.summaryForSession(
+      user,
+      row.id,
+      row.artistId,
+      row.clientId,
+    );
+    return { ...base, ...docs };
+  }
+
+  private assertCanChangeOrCancel(
+    user: AuthUser,
+    row: { status: SessionStatus; startsAt: Date; clientId: string; artistId: string },
+    actionLabel: string,
+  ) {
+    this.assertCanView(user, row.clientId, row.artistId);
+    const flags = this.policyFlags(user, row);
+    if (flags.canCancel) return;
+
+    if (
+      row.status === SessionStatus.CANCELLED ||
+      row.status === SessionStatus.COMPLETED ||
+      row.status === SessionStatus.NO_SHOW
+    ) {
+      throw new BadRequestException(`Tej sesji nie można ${actionLabel}`);
+    }
+
+    if (user.role === Role.CLIENT) {
+      throw new ForbiddenException(
+        `Klient może ${actionLabel} sesję najpóźniej ${flags.changeWindowHours} h przed startem (do ${new Date(flags.changeDeadlineAt).toLocaleString('pl-PL')}). Skontaktuj się ze studiem.`,
+      );
+    }
+    throw new ForbiddenException(`Brak uprawnień, aby ${actionLabel} tę sesję`);
   }
 
   async create(user: AuthUser, dto: CreateSessionDto) {
@@ -162,7 +273,7 @@ export class SessionsService {
         where: { id: created.id },
         include: sessionInclude,
       });
-      return this.enrichSession(user, full);
+      return this.enrichWithDocuments(user, full);
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         throw new ConflictException('Termin koliduje z inną rezerwacją');
@@ -190,7 +301,43 @@ export class SessionsService {
       orderBy: { startsAt: 'asc' },
       include: sessionInclude,
     });
-    return rows.map((r) => this.enrichSession(user, r));
+    return Promise.all(rows.map((r) => this.enrichWithDocuments(user, r)));
+  }
+
+  /** FR-28 — kalendarz wszystkich artystów (tylko ADMIN) */
+  async adminCalendar(user: AuthUser, fromIso: string, toIso: string, artistId?: string) {
+    if (user.role !== Role.ADMIN) {
+      throw new ForbiddenException('Kalendarz studio tylko dla administratora');
+    }
+    const from = new Date(fromIso);
+    const to = new Date(toIso);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || !(to > from)) {
+      throw new BadRequestException('Nieprawidłowy zakres dat');
+    }
+    const maxMs = 62 * 24 * 60 * 60 * 1000;
+    if (to.getTime() - from.getTime() > maxMs) {
+      throw new BadRequestException('Maksymalny zakres kalendarza to 62 dni');
+    }
+
+    const where: Prisma.TattooSessionWhereInput = {
+      startsAt: { lt: to },
+      endsAt: { gt: from },
+      status: { not: SessionStatus.CANCELLED },
+    };
+    if (artistId) where.artistId = artistId;
+
+    const rows = await this.prisma.tattooSession.findMany({
+      where,
+      orderBy: { startsAt: 'asc' },
+      include: sessionInclude,
+    });
+
+    return {
+      from: from.toISOString(),
+      to: to.toISOString(),
+      artistId: artistId ?? null,
+      sessions: await Promise.all(rows.map((r) => this.enrichWithDocuments(user, r))),
+    };
   }
 
   async getOne(user: AuthUser, id: string) {
@@ -200,21 +347,13 @@ export class SessionsService {
     });
     if (!row) throw new NotFoundException('Nie znaleziono sesji');
     this.assertCanView(user, row.clientId, row.artistId);
-    return this.enrichSession(user, row);
+    return this.enrichWithDocuments(user, row);
   }
 
   async cancel(user: AuthUser, id: string) {
     const row = await this.prisma.tattooSession.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Nie znaleziono sesji');
-    this.assertCanView(user, row.clientId, row.artistId);
-
-    if (
-      row.status === SessionStatus.CANCELLED ||
-      row.status === SessionStatus.COMPLETED ||
-      row.status === SessionStatus.NO_SHOW
-    ) {
-      throw new BadRequestException('Tej sesji nie można anulować');
-    }
+    this.assertCanChangeOrCancel(user, row, 'anulować');
 
     await this.payments.markExpiredOnCancel(id);
 
@@ -223,7 +362,47 @@ export class SessionsService {
       data: { status: SessionStatus.CANCELLED },
       include: sessionInclude,
     });
-    return this.enrichSession(user, updated);
+    return this.enrichWithDocuments(user, updated);
+  }
+
+  /** FR-17 — zmiana terminu tego samego rekordu (EXCLUDE + sloty) */
+  async reschedule(user: AuthUser, id: string, dto: RescheduleSessionDto) {
+    const row = await this.prisma.tattooSession.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Nie znaleziono sesji');
+    this.assertCanChangeOrCancel(user, row, 'przełożyć');
+
+    const startsAt = new Date(dto.startsAt);
+    const endsAt = new Date(dto.endsAt);
+    if (!(endsAt > startsAt)) {
+      throw new BadRequestException('Koniec sesji musi być po początku');
+    }
+    if (startsAt.getTime() < Date.now() + 30 * 60 * 1000) {
+      throw new BadRequestException('Nowy termin musi być co najmniej 30 minut w przyszłości');
+    }
+    if (
+      startsAt.getTime() === row.startsAt.getTime() &&
+      endsAt.getTime() === row.endsAt.getTime()
+    ) {
+      throw new BadRequestException('Podaj inny termin niż obecny');
+    }
+
+    try {
+      const updated = await this.prisma.tattooSession.update({
+        where: { id },
+        data: { startsAt, endsAt },
+        include: sessionInclude,
+      });
+      return this.enrichWithDocuments(user, updated);
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException('Termin koliduje z inną rezerwacją');
+      }
+      const msg = String(err);
+      if (msg.includes('TattooSession_no_overlap') || msg.includes('23P01')) {
+        throw new ConflictException('Termin jest już zajęty (kolizja w grafiku artysty)');
+      }
+      throw err;
+    }
   }
 
   /** Awaryjne potwierdzenie bez Stripe — tylko ADMIN (FR-19) */
@@ -243,7 +422,7 @@ export class SessionsService {
       data: { status: SessionStatus.CONFIRMED },
       include: sessionInclude,
     });
-    return this.enrichSession(user, updated);
+    return this.enrichWithDocuments(user, updated);
   }
 
   async complete(user: AuthUser, id: string) {
@@ -263,7 +442,7 @@ export class SessionsService {
       data: { status: SessionStatus.COMPLETED },
       include: sessionInclude,
     });
-    return this.enrichSession(user, updated);
+    return this.enrichWithDocuments(user, updated);
   }
 
   async projectProgress(user: AuthUser, submissionId: string) {
@@ -300,7 +479,9 @@ export class SessionsService {
       completedSessions: completed,
       remainingSessions: Math.max(0, planned - active.length),
       canBookMore: active.length < planned && submission.status === SubmissionStatus.ACCEPTED,
-      sessions: submission.sessions.map((s) => this.enrichSession(user, s)),
+      sessions: await Promise.all(
+        submission.sessions.map((s) => this.enrichWithDocuments(user, s)),
+      ),
     };
   }
 

@@ -60,6 +60,20 @@ enum DepositPaymentStatus {
   FAILED
 }
 
+/// Typ dokumentu sesji (FR-22 / FR-23)
+enum SessionDocumentType {
+  CONSENT
+  HEALTH_QUESTIONNAIRE
+}
+
+/// Status dokumentu — miękki gate (upload lub doniesienie na miejscu)
+enum SessionDocumentStatus {
+  MISSING
+  UPLOADED
+  ON_SITE
+  RECEIVED_ON_SITE
+}
+
 model User {
   id              String    @id @default(cuid())
   email           String    @unique
@@ -101,15 +115,36 @@ model AuthToken {
 
 /// Profil publiczny artysty (do wyboru w formularzu FR-07)
 model ArtistProfile {
-  id          String   @id @default(cuid())
-  userId      String   @unique
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  displayName String
-  styles      String[] @default([])
-  bio         String?
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName   String
+  styles        String[] @default([])
+  bio           String?
+  /// Orientacyjna stawka godzinowa (FR-26) — informacyjna / panel admin
+  hourlyRatePln Int?
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+/// Singleton parametrów kalkulatora wyceny (FR-27)
+model PricingSettings {
+  id                 String   @id @default("default")
+  sizeBaseSmall      Int      @default(250)
+  sizeBaseMedium     Int      @default(450)
+  sizeBaseLarge      Int      @default(800)
+  sizeBaseSleeve     Int      @default(1200)
+  sizeBaseDefault    Int      @default(350)
+  colorMult          Float    @default(1.2)
+  /// Mnożniki stylów: { "realizm": 1.45, ... }
+  styleMultipliers   Json     @default("{}")
+  partHardMult       Float    @default(1.15)
+  partLargeMult      Float    @default(1.1)
+  /// Progi suggestedSessions: maxPln → liczba sesji
+  sessionsHighPln    Int      @default(1500)
+  sessionsMidPln     Int      @default(900)
+  updatedAt          DateTime @updatedAt
 }
 
 /// Zgłoszenie projektu tatuażu (FR-07–FR-12)
@@ -230,10 +265,36 @@ model TattooSession {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   deposits     DepositPayment[]
+  documents    SessionDocument[]
 
   @@index([artistId, startsAt])
   @@index([clientId, startsAt])
   @@index([submissionId, sessionIndex])
+  @@index([status])
+}
+
+/// Dokument sesji: zgoda / ankieta (FR-22–23) — plik w MinIO lub „na miejscu”
+model SessionDocument {
+  id              String                @id @default(cuid())
+  sessionId       String
+  session         TattooSession         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  type            SessionDocumentType
+  status          SessionDocumentStatus @default(MISSING)
+  /// Identyfikator wzoru PDF (np. consent-v2026-01)
+  templateVersion String?
+  objectKey       String?
+  fileName        String?
+  mimeType        String?
+  sizeBytes       Int?
+  uploadedAt      DateTime?
+  uploadedById    String?
+  receivedAt      DateTime?
+  receivedById    String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@unique([sessionId, type])
+  @@index([sessionId])
   @@index([status])
 }
 

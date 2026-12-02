@@ -113,6 +113,7 @@ export class ScheduleService {
     fromIso: string,
     toIso: string,
     durationMinutes: number,
+    excludeSessionId?: string,
   ) {
     await this.assertArtistExists(artistId);
     if (durationMinutes < 15 || durationMinutes > 12 * 60) {
@@ -144,6 +145,7 @@ export class ScheduleService {
           status: { in: ACTIVE_SESSION },
           startsAt: { lt: to },
           endsAt: { gt: from },
+          ...(excludeSessionId ? { id: { not: excludeSessionId } } : {}),
         },
       }),
     ]);

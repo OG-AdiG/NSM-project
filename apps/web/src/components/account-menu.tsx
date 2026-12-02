@@ -138,6 +138,16 @@ export function AccountMenu({ user }: Props) {
               Grafik
             </Link>
           )}
+          {user?.role === 'ADMIN' && (
+            <Link
+              href="/admin"
+              role="menuitem"
+              className="block px-3.5 py-2.5 text-sm text-ink no-underline transition hover:bg-paper-soft"
+              onClick={() => setOpen(false)}
+            >
+              Panel admina
+            </Link>
+          )}
 
           <div className="mt-1 border-t border-paper-line pt-1">
             <button

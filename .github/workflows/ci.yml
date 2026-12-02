@@ -8,6 +8,10 @@ on:
 jobs:
   api-and-web:
     runs-on: ubuntu-latest
+    env:
+      # Dummy — potrzebne do `prisma generate` / build bez prawdziwej bazy
+      DATABASE_URL: postgresql://nsm:nsm@localhost:5432/nsm?schema=public
+      NEXT_PUBLIC_API_URL: http://localhost:3001/api
     steps:
       - uses: actions/checkout@v4
 
@@ -22,12 +26,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Generate Prisma Client
+        run: pnpm db:generate
+
       - name: Lint
         run: pnpm lint
 
       - name: Build
         run: pnpm build
-        env:
-          # Build web/api bez prawdziwych sekretów
-          DATABASE_URL: postgresql://nsm:nsm@localhost:5432/nsm?schema=public
-          NEXT_PUBLIC_API_URL: http://localhost:3001/api

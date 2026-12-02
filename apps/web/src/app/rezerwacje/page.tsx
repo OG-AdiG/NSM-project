@@ -104,11 +104,11 @@ type ListTab = 'planned' | 'done' | 'archive';
 /** Kolory dat kolejnych sesji w projekcie (czytelne, bez fioletu). */
 const SESSION_TONES = [
   { chip: 'bg-ink text-white', bar: 'bg-ink', soft: 'bg-ink/5 text-ink' },
-  { chip: 'bg-[#3d5a4c] text-white', bar: 'bg-[#3d5a4c]', soft: 'bg-[#3d5a4c]/10 text-[#2f463c]' },
-  { chip: 'bg-[#8b4513] text-white', bar: 'bg-[#8b4513]', soft: 'bg-[#8b4513]/10 text-[#6b3510]' },
-  { chip: 'bg-[#4a5568] text-white', bar: 'bg-[#4a5568]', soft: 'bg-[#4a5568]/10 text-[#2d3748]' },
-  { chip: 'bg-[#6b4f3a] text-white', bar: 'bg-[#6b4f3a]', soft: 'bg-[#6b4f3a]/10 text-[#4a3628]' },
-  { chip: 'bg-[#2c5282] text-white', bar: 'bg-[#2c5282]', soft: 'bg-[#2c5282]/10 text-[#1a365d]' },
+  { chip: 'bg-[#3d5a4c] text-white', bar: 'bg-[#3d5a4c]', soft: 'bg-[#3d5a4c]/10 text-[#2f463c] dark:bg-[#3d5a4c]/30 dark:text-[#d5e6dc]' },
+  { chip: 'bg-[#8b4513] text-white', bar: 'bg-[#8b4513]', soft: 'bg-[#8b4513]/10 text-[#6b3510] dark:bg-[#8b4513]/30 dark:text-[#f0d2b8]' },
+  { chip: 'bg-[#4a5568] text-white', bar: 'bg-[#4a5568]', soft: 'bg-[#4a5568]/10 text-[#2d3748] dark:bg-[#4a5568]/35 dark:text-[#e2e8f0]' },
+  { chip: 'bg-[#6b4f3a] text-white', bar: 'bg-[#6b4f3a]', soft: 'bg-[#6b4f3a]/10 text-[#4a3628] dark:bg-[#6b4f3a]/35 dark:text-[#eadfd4]' },
+  { chip: 'bg-[#2c5282] text-white', bar: 'bg-[#2c5282]', soft: 'bg-[#2c5282]/10 text-[#1a365d] dark:bg-[#2c5282]/35 dark:text-[#d6e4f5]' },
 ] as const;
 
 function sessionTone(index: number) {

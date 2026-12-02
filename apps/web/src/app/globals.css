@@ -4,6 +4,36 @@
 
 :root {
   color-scheme: light;
+  --ink: 17 17 17;
+  --ink-soft: 42 42 42;
+  --ink-muted: 102 102 102;
+  --ink-faint: 153 153 153;
+  --paper: 247 247 245;
+  --paper-soft: 239 239 237;
+  --paper-line: 226 226 222;
+  --paper-pure: 255 255 255;
+  --page-glow: rgba(0, 0, 0, 0.04);
+  --page-from: #fafafa;
+  --page-to: #f3f3f3;
+  --chat-from: #fafafa;
+  --chat-to: #f3f3f3;
+}
+
+html.dark {
+  color-scheme: dark;
+  --ink: 244 241 235;
+  --ink-soft: 226 221 214;
+  --ink-muted: 186 178 168;
+  --ink-faint: 140 132 122;
+  --paper: 18 17 16;
+  --paper-soft: 36 33 30;
+  --paper-line: 62 56 50;
+  --paper-pure: 28 26 23;
+  --page-glow: rgba(255, 244, 228, 0.06);
+  --page-from: #141311;
+  --page-to: #1c1a17;
+  --chat-from: #1c1a17;
+  --chat-to: #141311;
 }
 
 html {
@@ -14,8 +44,8 @@ html {
 body {
   @apply min-h-screen bg-paper font-sans text-ink antialiased;
   background-image:
-    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(0, 0, 0, 0.04), transparent),
-    linear-gradient(180deg, #fafafa 0%, #f3f3f3 100%);
+    radial-gradient(ellipse 80% 50% at 50% -20%, var(--page-glow), transparent),
+    linear-gradient(180deg, var(--page-from) 0%, var(--page-to) 100%);
   background-attachment: fixed;
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -458,7 +488,8 @@ body {
   }
 
   .chat-thread {
-    @apply flex max-h-[min(28rem,60vh)] flex-col gap-3 overflow-y-auto bg-[linear-gradient(180deg,#fafafa_0%,#f3f3f3_100%)] px-4 py-5 sm:px-5;
+    @apply flex max-h-[min(28rem,60vh)] flex-col gap-3 overflow-y-auto px-4 py-5 sm:px-5;
+    background-image: linear-gradient(180deg, var(--chat-from) 0%, var(--chat-to) 100%);
   }
 
   .chat-bubble {
@@ -490,7 +521,7 @@ body {
   }
 
   .chat-event-body {
-    @apply min-w-0 flex-1 rounded-soft border border-paper-line bg-white px-4 py-3 shadow-[0_1px_0_rgba(0,0,0,0.03)];
+    @apply min-w-0 flex-1 rounded-soft border border-paper-line bg-paper-pure px-4 py-3 shadow-[0_1px_0_rgba(0,0,0,0.03)];
   }
 
   .chat-composer {
@@ -583,7 +614,8 @@ body {
   }
 
   .nav-dot {
-    @apply absolute -right-2.5 top-0.5 h-2 w-2 rounded-full bg-[#c62828] shadow-[0_0_0_2px_rgba(250,250,250,0.95)];
+    @apply absolute -right-2.5 top-0.5 h-2 w-2 rounded-full bg-[#c62828];
+    box-shadow: 0 0 0 2px rgb(var(--paper));
   }
 
   .list-dot {

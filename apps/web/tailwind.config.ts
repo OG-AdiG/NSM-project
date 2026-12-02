@@ -1,21 +1,22 @@
 import type { Config } from 'tailwindcss';
 
 const config: Config = {
+  darkMode: 'class',
   content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
   theme: {
     extend: {
       colors: {
         ink: {
-          DEFAULT: '#111111',
-          soft: '#2a2a2a',
-          muted: '#666666',
-          faint: '#999999',
+          DEFAULT: 'rgb(var(--ink) / <alpha-value>)',
+          soft: 'rgb(var(--ink-soft) / <alpha-value>)',
+          muted: 'rgb(var(--ink-muted) / <alpha-value>)',
+          faint: 'rgb(var(--ink-faint) / <alpha-value>)',
         },
         paper: {
-          DEFAULT: '#f7f7f5',
-          soft: '#efefed',
-          line: '#e2e2de',
-          pure: '#ffffff',
+          DEFAULT: 'rgb(var(--paper) / <alpha-value>)',
+          soft: 'rgb(var(--paper-soft) / <alpha-value>)',
+          line: 'rgb(var(--paper-line) / <alpha-value>)',
+          pure: 'rgb(var(--paper-pure) / <alpha-value>)',
         },
       },
       fontFamily: {

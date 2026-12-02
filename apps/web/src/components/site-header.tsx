@@ -7,6 +7,7 @@ import { useEffect, useId, useState } from 'react';
 import { AccountMenu } from '@/components/account-menu';
 import { useAuth } from '@/components/auth-provider';
 import { NavDot, useNotifications } from '@/components/notifications-provider';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 type NavItem = { href: string; label: string; badgeKey?: 'submissions' | 'reservations' };
 
@@ -94,6 +95,7 @@ export function SiteHeader() {
           </span>
         </Link>
 
+        <div className="flex items-center gap-2">
         <nav className="hidden min-h-8 items-center gap-5 md:flex" aria-busy={!ready}>
           {!ready ? (
             <div className="flex items-center gap-3" aria-hidden>
@@ -126,6 +128,8 @@ export function SiteHeader() {
             </>
           )}
         </nav>
+
+        <ThemeToggle />
 
         <div className="flex items-center gap-2 md:hidden">
           {ready && isAuthenticated ? <AccountMenu user={user} /> : null}
@@ -166,6 +170,7 @@ export function SiteHeader() {
               )}
             </svg>
           </button>
+        </div>
         </div>
       </div>
 

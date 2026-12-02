@@ -3,6 +3,7 @@ import { Newsreader, Source_Sans_3 } from 'next/font/google';
 import { AuthProvider } from '@/components/auth-provider';
 import { NotificationsProvider } from '@/components/notifications-provider';
 import { SiteHeader } from '@/components/site-header';
+import { themeBootScript } from '@/lib/theme-script';
 import './globals.css';
 
 const display = Newsreader({
@@ -46,7 +47,10 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pl" className={`${display.variable} ${sans.variable}`}>
+    <html lang="pl" className={`${display.variable} ${sans.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
       <body className="overflow-x-hidden">
         <AuthProvider>
           <NotificationsProvider>

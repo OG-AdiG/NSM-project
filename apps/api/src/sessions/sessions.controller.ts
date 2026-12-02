@@ -49,8 +49,11 @@ export class SessionsController {
   }
 
   @Patch(':id/confirm')
-  @Roles(Role.ARTIST, Role.ADMIN)
-  @ApiOperation({ summary: 'Potwierdzenie (do czasu Stripe FR-19)' })
+  @Roles(Role.ADMIN)
+  @ApiOperation({
+    summary: 'Awaryjne potwierdzenie bez Stripe (tylko ADMIN)',
+    description: 'Normalnie sesję potwierdza webhook Stripe po zadatku (FR-19).',
+  })
   confirm(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.sessions.confirm(user, id);
   }

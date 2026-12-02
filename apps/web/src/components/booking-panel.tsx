@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_SLOT_MINUTES,
@@ -24,6 +25,9 @@ type ProjectProgress = {
     startsAt: string;
     endsAt: string;
     status: SessionStatus;
+    canPayDeposit?: boolean;
+    depositAmountPln?: number | null;
+    depositExpiresAt?: string | null;
   }>;
 };
 
@@ -75,6 +79,8 @@ export function BookingPanel({
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [payBusy, setPayBusy] = useState<string | null>(null);
+  const [justBookedId, setJustBookedId] = useState<string | null>(null);
 
   const initialDate =
     toLocalDateInput(preferredDate) ||
@@ -139,7 +145,7 @@ export function BookingPanel({
     setPending(true);
     setError(null);
     try {
-      await apiFetch('/sessions', {
+      const created = await apiFetch<{ id: string }>('/sessions', {
         method: 'POST',
         accessToken: token,
         body: JSON.stringify({
@@ -150,9 +156,9 @@ export function BookingPanel({
           type: sessionType,
         }),
       });
+      setJustBookedId(created.id);
       setSelectedSlot(null);
       await reloadProgress();
-      // odśwież sloty po rezerwacji
       const { from, to } = dayRangeIso(date);
       const res = await apiFetch<{ slots: Slot[] }>(
         `/artists/${artistId}/slots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&durationMinutes=${durationMinutes}`,
@@ -162,6 +168,24 @@ export function BookingPanel({
       setError(err instanceof ApiError ? err.message : 'Nie udało się zarezerwować');
     } finally {
       setPending(false);
+    }
+  }
+
+  async function payDeposit(sessionId: string) {
+    const token = getAccessToken();
+    if (!token) return;
+    setPayBusy(sessionId);
+    setError(null);
+    try {
+      const res = await apiFetch<{ url: string }>(`/sessions/${sessionId}/deposit/checkout`, {
+        method: 'POST',
+        accessToken: token,
+      });
+      if (!res.url) throw new Error('Brak adresu płatności');
+      window.location.href = res.url;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Nie udało się rozpocząć płatności');
+      setPayBusy(null);
     }
   }
 
@@ -186,16 +210,56 @@ export function BookingPanel({
 
       <div className="mt-4 flex flex-col gap-4">
 
+      {justBookedId ? (
+        <div className="border border-paper-line bg-paper-soft px-4 py-3 text-sm">
+          <p className="font-medium text-ink">Termin zarezerwowany — opłać zadatek, aby go potwierdzić.</p>
+          <p className="mt-1 text-ink-muted">
+            Bez wpłaty w ciągu godziny slot zostanie zwolniony.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <button
+              type="button"
+              disabled={payBusy === justBookedId}
+              onClick={() => void payDeposit(justBookedId)}
+              className="btn-primary btn-sm"
+            >
+              {payBusy === justBookedId ? 'Przekierowuję…' : 'Zapłać zadatek'}
+            </button>
+            <Link href="/rezerwacje" className="btn-text text-xs">
+              Przejdź do rezerwacji
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
       {progress && progress.sessions.length > 0 ? (
         <ul className="flex flex-col gap-2 text-sm">
           {progress.sessions.map((s) => (
-            <li key={s.id} className="border border-paper-line px-3 py-2">
-              Sesja #{s.sessionIndex}: {new Date(s.startsAt).toLocaleString('pl-PL')} –{' '}
-              {new Date(s.endsAt).toLocaleTimeString('pl-PL', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}{' '}
-              · {SESSION_STATUS_LABELS[s.status]}
+            <li
+              key={s.id}
+              className="flex flex-wrap items-center justify-between gap-2 border border-paper-line px-3 py-2"
+            >
+              <span>
+                Sesja #{s.sessionIndex}: {new Date(s.startsAt).toLocaleString('pl-PL')} –{' '}
+                {new Date(s.endsAt).toLocaleTimeString('pl-PL', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}{' '}
+                · {SESSION_STATUS_LABELS[s.status]}
+                {s.canPayDeposit && s.depositAmountPln != null
+                  ? ` · zadatek ${s.depositAmountPln} zł`
+                  : ''}
+              </span>
+              {s.canPayDeposit ? (
+                <button
+                  type="button"
+                  disabled={payBusy === s.id}
+                  onClick={() => void payDeposit(s.id)}
+                  className="btn-primary btn-sm"
+                >
+                  {payBusy === s.id ? '…' : 'Zapłać zadatek'}
+                </button>
+              ) : null}
             </li>
           ))}
         </ul>

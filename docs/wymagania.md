@@ -53,7 +53,7 @@
 
 ### Płatności
 
-- [ ] FR-19 Zadatek Stripe jako warunek potwierdzenia *(wysoki)*
+- [x] FR-19 Zadatek Stripe jako warunek potwierdzenia *(wysoki)*
 - [ ] FR-20 Reguły zadatku (przeniesienie / przepadek) *(średni)*
 - [ ] FR-21 Historia / zestawienie wpłat *(średni)*
 
@@ -108,5 +108,5 @@
 
 1. **SC-1** Zgłoszenie + wycena orientacyjna
 2. **SC-2** Wycena artysty + akceptacja klienta
-3. **SC-3** Rezerwacja + zadatek (blokada terminu ~15 min)
+3. **SC-3** Rezerwacja + zadatek (blokada terminu 60 min)
 4. **SC-4** Zmiana / odwołanie (okno np. 48 h)

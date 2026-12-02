@@ -8,13 +8,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, Role, SessionStatus, SessionType, SubmissionStatus } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
+import { PaymentsService } from '../payments/payments.service';
+import { estimateTattooPrice } from '../pricing/estimate';
+import { PrismaService } from '../prisma/prisma.service';
 import { REFERENCE_PHOTO } from '../storage/photo-limits';
 import { StorageService } from '../storage/storage.service';
-import { estimateTattooPrice } from '../pricing/estimate';
-import { AuthUser } from '../auth/types';
-import { AssignArtistDto } from './dto/assign-artist.dto';
+import { AuthUser } from '../auth/types';import { AssignArtistDto } from './dto/assign-artist.dto';
 import { CreateMessageDto } from './dto/create-message.dto';
 import { CreateQuoteDto } from './dto/create-quote.dto';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
@@ -72,6 +72,7 @@ export class SubmissionsService {
     private readonly storage: StorageService,
     private readonly mail: MailService,
     private readonly config: ConfigService,
+    private readonly payments: PaymentsService,
   ) {
     this.webUrl = this.config.get<string>('WEB_URL', 'http://localhost:3000');
   }
@@ -223,6 +224,7 @@ export class SubmissionsService {
       preferredSlotStart: Date | null;
       preferredSlotEnd: Date | null;
       sessionCount: number | null;
+      finalPricePln: number | null;
     },
   ) {
     const artistId = submission.preferredArtistId;
@@ -264,7 +266,7 @@ export class SubmissionsService {
     if (existing > 0) return;
 
     try {
-      await this.prisma.tattooSession.create({
+      const created = await this.prisma.tattooSession.create({
         data: {
           artistId,
           clientId: submission.clientId,
@@ -276,11 +278,12 @@ export class SubmissionsService {
           sessionIndex: 1,
         },
       });
+      await this.payments.createPendingForSession(created.id, submission.finalPricePln);
       await this.prisma.submissionMessage.create({
         data: {
           submissionId: submission.id,
           authorId: actor.id,
-          body: `Wycena zaakceptowana. Zarezerwowano preferowany termin: ${startsAt.toLocaleString('pl-PL')} – ${endsAt.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}. Szczegóły w Rezerwacjach.`,
+          body: `Wycena zaakceptowana. Zarezerwowano preferowany termin: ${startsAt.toLocaleString('pl-PL')} – ${endsAt.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}. Opłać zadatek w Rezerwacjach, aby potwierdzić termin.`,
           system: true,
         },
       });

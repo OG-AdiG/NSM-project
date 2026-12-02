@@ -52,6 +52,14 @@ enum SessionType {
   TOUCH_UP
 }
 
+/// Status płatności zadatku (FR-19)
+enum DepositPaymentStatus {
+  PENDING
+  PAID
+  EXPIRED
+  FAILED
+}
+
 model User {
   id              String    @id @default(cuid())
   email           String    @unique
@@ -221,9 +229,29 @@ model TattooSession {
   notes        String?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
+  deposits     DepositPayment[]
 
   @@index([artistId, startsAt])
   @@index([clientId, startsAt])
   @@index([submissionId, sessionIndex])
   @@index([status])
+}
+
+/// Zadatek Stripe Checkout (FR-19) — hold terminu do expiresAt
+model DepositPayment {
+  id                     String               @id @default(cuid())
+  sessionId              String
+  session                TattooSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  amountPln              Int
+  currency               String               @default("pln")
+  status                 DepositPaymentStatus @default(PENDING)
+  stripeCheckoutSessionId String?             @unique
+  stripePaymentIntentId  String?
+  expiresAt              DateTime
+  paidAt                 DateTime?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+
+  @@index([sessionId])
+  @@index([status, expiresAt])
 }

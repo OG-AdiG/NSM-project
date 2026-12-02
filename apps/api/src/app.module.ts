@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule as NestScheduleModule } from '@nestjs/schedule';
 import { ArtistsModule } from './artists/artists.module';
 import { AuthModule } from './auth/auth.module';
 import { HealthModule } from './health/health.module';
 import { MailModule } from './mail/mail.module';
+import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { PricingModule } from './pricing/pricing.module';
 import { ScheduleModule } from './schedule/schedule.module';
@@ -17,6 +19,7 @@ import { SubmissionsModule } from './submissions/submissions.module';
       isGlobal: true,
       envFilePath: ['.env', '../../.env'],
     }),
+    NestScheduleModule.forRoot(),
     PrismaModule,
     StorageModule,
     MailModule,
@@ -26,7 +29,9 @@ import { SubmissionsModule } from './submissions/submissions.module';
     SubmissionsModule,
     ScheduleModule,
     SessionsModule,
+    PaymentsModule,
     HealthModule,
   ],
 })
 export class AppModule {}
+

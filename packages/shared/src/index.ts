@@ -173,6 +173,31 @@ export const WEEKDAY_LABELS: Record<number, string> = {
 /** Domyślna długość slotu (min) */
 export const DEFAULT_SLOT_MINUTES = 120;
 
+/** Status płatności zadatku (FR-19) */
+export const DEPOSIT_PAYMENT_STATUSES = ['PENDING', 'PAID', 'EXPIRED', 'FAILED'] as const;
+export type DepositPaymentStatus = (typeof DEPOSIT_PAYMENT_STATUSES)[number];
+
+export const DEPOSIT_PAYMENT_STATUS_LABELS: Record<DepositPaymentStatus, string> = {
+  PENDING: 'Oczekuje na wpłatę',
+  PAID: 'Opłacony',
+  EXPIRED: 'Wygasły',
+  FAILED: 'Nieudany',
+};
+
+/** Kwota zadatku: max(min, round(cena × percent/100)); bez ceny → minimum */
+export function estimateDepositPln(
+  finalPricePln: number | null | undefined,
+  percent = 30,
+  minPln = 100,
+): number {
+  const safePercent = Number.isFinite(percent) && percent > 0 ? percent : 30;
+  const safeMin = Number.isFinite(minPln) && minPln > 0 ? Math.round(minPln) : 100;
+  if (finalPricePln == null || !Number.isFinite(finalPricePln) || finalPricePln <= 0) {
+    return safeMin;
+  }
+  return Math.max(safeMin, Math.round((finalPricePln * safePercent) / 100));
+}
+
 export type PriceEstimateInput = {
   size: string;
   style: string;

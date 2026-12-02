@@ -69,3 +69,13 @@ Zgodnie z założeniami z rozdziału 1.7 pracy.
 - Sesje: `TattooSession` + Postgres `EXCLUDE USING gist` (brak nachodzenia aktywnych sesji artysty).
 - Wielosesyjność: `sessionIndex` + `sessionCount` ze zgłoszenia (`GET /sessions/project/:submissionId`).
 - UI: `/grafik`, `/rezerwacje`, panel rezerwacji na zgłoszeniu ACCEPTED.
+
+## Zadatek Stripe (FR-19)
+
+- Kwota z env: `DEPOSIT_PERCENT` + `DEPOSIT_MIN_PLN` (domyślnie 30% / min 100 zł) od `finalPricePln`; bez wyceny → minimum.
+- Hold: `DEPOSIT_HOLD_MINUTES` (domyślnie 60) — po wygaśnięciu `DepositPayment` → `EXPIRED`, sesja `CANCELLED` (EXCLUDE przestaje blokować).
+- Checkout: `POST /sessions/:id/deposit/checkout` → Stripe Checkout Session (hosted).
+- Potwierdzenie: wyłącznie webhook `POST /payments/webhook` (`checkout.session.completed`); `rawBody: true` w Nest.
+- Awaryjne: `PATCH /sessions/:id/confirm` tylko `ADMIN`.
+- Cron co minutę: `expireOverdueDeposits` + best-effort `stripe.checkout.sessions.expire`.
+- UI: przycisk „Zapłać zadatek” na `/rezerwacje` i w panelu rezerwacji; powrót `?deposit=success|cancel`.

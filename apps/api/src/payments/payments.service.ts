@@ -383,11 +383,9 @@ export class PaymentsService {
     }
     if (session?.client.email) {
       try {
-        await this.mail.send(
+        await this.mail.sendDepositPaidEmail(
           session.client.email,
-          'Zadatek opłacony – NSM Studio',
-          `<p>Dziękujemy. Jednorazowy zadatek projektu został przyjęty — rezerwacje są potwierdzone.</p>
-           <p><a href="${this.webUrl}/rezerwacje">Zobacz rezerwacje</a></p>`,
+          `${this.webUrl}/rezerwacje`,
         );
       } catch {
         this.logger.warn('Nie wysłano maila o opłaceniu zadatku');
@@ -475,11 +473,9 @@ export class PaymentsService {
 
     if (payment.session.client.email) {
       try {
-        await this.mail.send(
+        await this.mail.sendDepositExpiredEmail(
           payment.session.client.email,
-          'Termin zwolniony – brak zadatku – NSM Studio',
-          `<p>Nie otrzymaliśmy zadatku w wymaganym czasie. Rezerwacja została anulowana, a termin zwolniony.</p>
-           <p><a href="${this.webUrl}/rezerwacje">Umów nowy termin</a></p>`,
+          `${this.webUrl}/rezerwacje`,
         );
       } catch {
         this.logger.warn('Nie wysłano maila o wygaśnięciu zadatku');

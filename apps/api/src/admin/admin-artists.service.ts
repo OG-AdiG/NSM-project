@@ -99,15 +99,11 @@ export class AdminArtistsService {
 
     const webUrl = this.config.get<string>('WEB_URL', 'http://localhost:3000');
     try {
-      await this.mail.send(
+      await this.mail.sendArtistWelcomeEmail(
         email,
-        'Konto artysty – NSM Studio',
-        `<p>Witaj ${this.escape(dto.firstName)},</p>
-         <p>Utworzono dla Ciebie konto artysty w systemie NSM.</p>
-         <p>E-mail: <strong>${this.escape(email)}</strong><br/>
-         Hasło startowe: <strong>${this.escape(plainPassword)}</strong></p>
-         <p>Zaloguj się: <a href="${webUrl}/logowanie">${webUrl}/logowanie</a></p>
-         <p>Po zalogowaniu ustaw swój grafik w panelu.</p>`,
+        dto.firstName,
+        plainPassword,
+        `${webUrl}/logowanie`,
       );
     } catch {
       // konto już utworzone — hasło zwrócimy w odpowiedzi deweloperskiej
@@ -166,13 +162,5 @@ export class AdminArtistsService {
     });
 
     return { ...updatedUser, artistProfile: profile };
-  }
-
-  private escape(value: string) {
-    return value
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
   }
 }

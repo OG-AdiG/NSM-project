@@ -374,6 +374,7 @@ export class SubmissionsService {
         link,
         updated.finalPricePln!,
         updated.quoteNote,
+        updated.sessionCount,
       );
     } catch {
       this.logger.warn('Nie wysłano maila z wyceną');

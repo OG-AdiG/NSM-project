@@ -9,9 +9,12 @@ import {
   SubmissionStatus,
 } from '@nsm/shared';
 import { useAuth } from '@/components/auth-provider';
+import { EmptyState } from '@/components/empty-state';
+import { useNotifications } from '@/components/notifications-provider';
 import { PageHero } from '@/components/page-hero';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getAccessToken, StoredUser } from '@/lib/auth-storage';
+import { notifyLiveRefresh, useLivePoll } from '@/lib/live-refresh';
 
 type SubmissionListItem = {
   id: string;
@@ -59,6 +62,11 @@ function hubActions(role: StoredUser['role']): HubAction[] {
         description: 'Nadchodzące sesje i statusy terminów.',
       },
       {
+        href: '/kalendarz',
+        title: 'Kalendarz',
+        description: 'Tygodniowy podgląd sesji — ile i kiedy w danym dniu.',
+      },
+      {
         href: '/grafik',
         title: 'Grafik',
         description: 'Godziny pracy i nieobecności.',
@@ -71,7 +79,7 @@ function hubActions(role: StoredUser['role']): HubAction[] {
       {
         href: '/zgloszenie',
         title: 'Nowe zgłoszenie',
-        description: 'Utwórz zgłoszenie testowe lub w imieniu klienta.',
+        description: 'Utwórz zgłoszenie w imieniu klienta.',
         primary: true,
       },
       {
@@ -141,6 +149,7 @@ function sideLabel(item: SubmissionListItem, role: StoredUser['role'] | undefine
 export default function SubmissionsHubPage() {
   const router = useRouter();
   const { ready, isAuthenticated, user } = useAuth();
+  const { badge } = useNotifications();
   const [items, setItems] = useState<SubmissionListItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<SubmissionStatus | 'ALL'>('ALL');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
@@ -150,14 +159,16 @@ export default function SubmissionsHubPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingBook, setPendingBook] = useState(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
     const token = getAccessToken();
     if (!token) {
       router.replace('/logowanie');
       return;
     }
-    setLoading(true);
-    setError(null);
+    if (!opts?.silent) {
+      setLoading(true);
+      setError(null);
+    }
     const params = new URLSearchParams();
     if (unassignedOnly) params.set('unassigned', '1');
     if (archived) params.set('archived', '1');
@@ -167,21 +178,28 @@ export default function SubmissionsHubPage() {
         apiFetch<SubmissionListItem[]>(`/submissions${qs ? `?${qs}` : ''}`, {
           accessToken: token,
         }),
-        apiFetch<Array<{ submission?: { id: string } | null }>>('/sessions', {
-          accessToken: token,
-        }).catch(() => []),
+        apiFetch<{
+          items: Array<{ status: string; submission?: { id: string } | null }>;
+        }>('/sessions?pageSize=100', { accessToken: token }).catch(() => ({ items: [] })),
       ]);
       setItems(data);
       const booked = new Set(
-        sessions.map((s) => s.submission?.id).filter((id): id is string => Boolean(id)),
+        sessions.items
+          .filter((s) => s.status !== 'CANCELLED')
+          .map((s) => s.submission?.id)
+          .filter((id): id is string => Boolean(id)),
       );
       setPendingBook(data.filter((s) => s.status === 'ACCEPTED' && !booked.has(s.id)).length);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Błąd ładowania');
+      if (!opts?.silent) {
+        setError(err instanceof Error ? err.message : 'Błąd ładowania');
+      }
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, [archived, router, unassignedOnly]);
+
+  const silentLoad = useCallback(() => load({ silent: true }), [load]);
 
   useEffect(() => {
     if (!ready) return;
@@ -191,6 +209,12 @@ export default function SubmissionsHubPage() {
     }
     void load();
   }, [ready, isAuthenticated, load, router]);
+
+  useLivePoll(silentLoad, {
+    intervalMs: 3000,
+    enabled: ready && isAuthenticated,
+    key: `${archived}-${unassignedOnly}`,
+  });
 
   const filtered = useMemo(
     () => (statusFilter === 'ALL' ? items : items.filter((i) => i.status === statusFilter)),
@@ -202,8 +226,10 @@ export default function SubmissionsHubPage() {
     e.stopPropagation();
     const ok =
       mode === 'archive'
-        ? confirm('Przenieść zgłoszenie do archiwum?')
-        : confirm('Trwale usunąć zgłoszenie? Tej operacji nie cofniesz.');
+        ? confirm(
+            'Usunąć zgłoszenie? Trafi do archiwum — stamtąd możesz je przywrócić albo usunąć na zawsze.',
+          )
+        : confirm('Trwale usunąć zgłoszenie z archiwum wraz ze zdjęciami? Tej operacji nie cofniesz.');
     if (!ok) return;
     const token = getAccessToken();
     if (!token) return;
@@ -215,6 +241,7 @@ export default function SubmissionsHubPage() {
         accessToken: token,
       });
       setItems((prev) => prev.filter((i) => i.id !== id));
+      notifyLiveRefresh({ scope: 'submission' });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Nie udało się wykonać operacji');
     } finally {
@@ -243,23 +270,17 @@ export default function SubmissionsHubPage() {
   return (
     <main>
       <PageHero
-        eyebrow="Panel użytkownika"
+        eyebrow="Studio"
         title={`Cześć, ${displayName}`}
         description="Zgłoszenia, wyceny i terminy — wszystko, czego potrzebujesz do projektu w studio."
         actions={
           <>
             {canCreate ? (
-              <Link
-                href="/zgloszenie"
-                className="inline-flex items-center justify-center rounded-soft border border-white bg-white px-4 py-2.5 text-sm font-medium text-ink transition hover:bg-white/90"
-              >
+              <Link href="/zgloszenie" className="btn-on-dark no-underline">
                 Nowe zgłoszenie
               </Link>
             ) : null}
-            <Link
-              href="/rezerwacje"
-              className="inline-flex items-center justify-center rounded-soft border border-white/45 bg-transparent px-4 py-2.5 text-sm font-medium text-white transition hover:border-white hover:bg-white/10"
-            >
+            <Link href="/rezerwacje" className="btn-ghost-on-dark no-underline">
               Rezerwacje
               {pendingBook > 0 ? ` (${pendingBook})` : ''}
             </Link>
@@ -269,7 +290,7 @@ export default function SubmissionsHubPage() {
 
       <div className="page-wide !pt-10">
       {pendingBook > 0 ? (
-        <div className="mb-10 flex flex-wrap items-center justify-between gap-3 border border-ink bg-ink px-5 py-4 text-white">
+        <div className="mb-10 flex flex-col items-stretch gap-3 border border-ink bg-ink px-4 py-4 text-white sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div>
             <p className="text-sm font-medium">
               {pendingBook === 1
@@ -280,7 +301,7 @@ export default function SubmissionsHubPage() {
           </div>
           <Link
             href="/rezerwacje"
-            className="btn border border-white bg-white text-ink hover:bg-white/90 hover:border-white/90"
+            className="btn w-full justify-center border border-white bg-white text-ink hover:border-white/90 hover:bg-white/90 sm:w-auto"
           >
             Umów termin
           </Link>
@@ -293,7 +314,7 @@ export default function SubmissionsHubPage() {
           {primary ? (
             <Link
               href={primary.href}
-              className="flex flex-col gap-2 border border-ink bg-ink px-5 py-5 text-white no-underline transition hover:bg-ink-soft sm:col-span-1"
+              className="flex flex-col gap-2 rounded-soft border border-ink bg-ink px-5 py-5 text-white no-underline transition hover:bg-ink-soft sm:col-span-1"
             >
               <span className="text-sm font-medium">{primary.title}</span>
               <span className="text-sm leading-relaxed text-white/65">{primary.description}</span>
@@ -303,7 +324,7 @@ export default function SubmissionsHubPage() {
             <Link
               key={action.title}
               href={action.href}
-              className="flex flex-col gap-2 border border-paper-line bg-paper-pure px-5 py-5 no-underline transition hover:border-ink/30"
+              className="section-card flex flex-col gap-2 no-underline transition hover:border-ink/30"
             >
               <span className="text-sm font-medium text-ink">{action.title}</span>
               <span className="text-sm leading-relaxed text-ink-muted">{action.description}</span>
@@ -392,18 +413,22 @@ export default function SubmissionsHubPage() {
           ) : null}
 
           {!loading && !error && filtered.length === 0 ? (
-            <div className="px-5 py-16 text-center sm:px-6">
-              <p className="font-display text-2xl text-ink">Brak zgłoszeń</p>
-              <p className="mx-auto mt-2 max-w-sm text-sm text-ink-muted">
-                {canCreate
-                  ? 'Wyślij pierwsze zgłoszenie — pojawi się na tej liście.'
-                  : 'W tym widoku nie ma nic do pokazania.'}
-              </p>
-              {canCreate && !archived ? (
-                <Link href="/zgloszenie" className="btn-primary mt-6 inline-flex">
-                  Nowe zgłoszenie
-                </Link>
-              ) : null}
+            <div className="p-5 sm:p-6">
+              <EmptyState
+                title="Brak zgłoszeń"
+                description={
+                  canCreate
+                    ? 'Wyślij pierwsze zgłoszenie — pojawi się na tej liście.'
+                    : 'W tym widoku nie ma nic do pokazania.'
+                }
+                action={
+                  canCreate && !archived ? (
+                    <Link href="/zgloszenie" className="btn-primary no-underline">
+                      Nowe zgłoszenie
+                    </Link>
+                  ) : null
+                }
+              />
             </div>
           ) : null}
 
@@ -417,33 +442,55 @@ export default function SubmissionsHubPage() {
                   month: 'short',
                 });
 
+                const subBadge = badge?.submissions.byId[item.id];
+                const needsAttention = Boolean(
+                  subBadge?.unread || subBadge?.actionRequired,
+                );
+
                 return (
                   <li
                     key={item.id}
-                    className={index > 0 ? 'border-t border-paper-line' : undefined}
+                    className={`${index > 0 ? 'border-t border-paper-line' : ''} ${
+                      needsAttention ? 'bg-[#c62828]/[0.04]' : ''
+                    }`}
                   >
                     <Link
                       href={`/zgloszenia/${item.id}`}
-                      className="group grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-5 py-4 no-underline transition hover:bg-paper-soft sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto_auto] sm:px-6 sm:py-5"
+                      className={`group relative grid grid-cols-[minmax(0,1fr)_8.5rem] items-center gap-x-3 gap-y-2 px-5 py-4 no-underline transition hover:bg-paper-soft sm:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_auto_1.25rem] sm:gap-x-4 sm:px-6 sm:py-5 ${
+                        needsAttention ? 'shadow-[inset_3px_0_0_0_#c62828]' : ''
+                      }`}
                     >
                       <div className="min-w-0">
-                        <p className="truncate font-display text-xl tracking-tight text-ink transition group-hover:opacity-75">
-                          {item.style}
+                        <p className="flex items-center gap-2 truncate font-display text-xl tracking-tight text-ink transition group-hover:opacity-75">
+                          {needsAttention ? (
+                            <span
+                              className="list-dot"
+                              aria-label={
+                                subBadge?.unread
+                                  ? 'Nieprzeczytane wiadomości'
+                                  : 'Wymaga działania'
+                              }
+                            />
+                          ) : null}
+                          <span className="truncate">{item.style}</span>
                         </p>
-                        <p className="mt-0.5 text-sm text-ink-muted">{item.bodyPart}</p>
+                        <p className="mt-0.5 truncate text-sm text-ink-muted">{item.bodyPart}</p>
                       </div>
 
                       <div className="hidden min-w-0 text-sm text-ink-muted sm:block">
-                        <p>{date}{who ? ` · ${who}` : ''}</p>
-                        <p className="mt-0.5 text-ink">
+                        <p className="truncate">
+                          {date}
+                          {who ? ` · ${who}` : ''}
+                        </p>
+                        <p className="mt-0.5 truncate text-ink">
                           {price ?? 'Bez wyceny'}
-                          {!item.preferredArtistId && isAdmin ? ' · pula' : ''}
+                          {!item.preferredArtistId && isAdmin ? ' · bez artysty' : ''}
                         </p>
                       </div>
 
-                      <div className="col-start-2 row-start-1 flex flex-col items-end gap-2 sm:col-auto sm:row-auto sm:flex-row sm:items-center">
+                      <div className="flex w-[8.5rem] shrink-0 items-center justify-end gap-2 sm:w-auto lg:w-[15.5rem]">
                         <span
-                          className={`status-pill ${
+                          className={`status-pill !box-border w-[8.5rem] shrink-0 justify-center truncate text-center ${
                             item.status === 'ACCEPTED' || item.status === 'QUOTED'
                               ? 'status-pill-strong'
                               : ''
@@ -451,40 +498,38 @@ export default function SubmissionsHubPage() {
                         >
                           {SUBMISSION_STATUS_LABELS[item.status]}
                         </span>
-                        {!archived && (item.canArchive || item.canHardDelete) ? (
-                          <div className="hidden gap-2 lg:flex">
-                            {item.canArchive ? (
-                              <button
-                                type="button"
-                                disabled={busyId === item.id}
-                                onClick={(e) => void onRemove(item.id, 'archive', e)}
-                                className="btn-text text-xs"
-                              >
-                                Archiwum
-                              </button>
-                            ) : null}
-                            {item.canHardDelete ? (
-                              <button
-                                type="button"
-                                disabled={busyId === item.id}
-                                onClick={(e) => void onRemove(item.id, 'hard', e)}
-                                className="btn-danger text-xs"
-                              >
-                                Usuń
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
+                        <div className="hidden w-[6.5rem] shrink-0 items-center justify-end gap-2 lg:flex">
+                          {!archived && item.canArchive ? (
+                            <button
+                              type="button"
+                              disabled={busyId === item.id}
+                              onClick={(e) => void onRemove(item.id, 'archive', e)}
+                              className="btn-danger text-xs"
+                            >
+                              Usuń
+                            </button>
+                          ) : null}
+                          {archived && item.canHardDelete ? (
+                            <button
+                              type="button"
+                              disabled={busyId === item.id}
+                              onClick={(e) => void onRemove(item.id, 'hard', e)}
+                              className="btn-danger text-xs"
+                            >
+                              Na zawsze
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
 
                       <span
                         aria-hidden
-                        className="hidden text-ink-faint transition group-hover:text-ink sm:inline"
+                        className="hidden text-right text-ink-faint transition group-hover:text-ink sm:block"
                       >
                         →
                       </span>
 
-                      <p className="col-span-2 text-xs text-ink-faint sm:hidden">
+                      <p className="col-span-2 truncate text-xs text-ink-faint sm:hidden">
                         {date}
                         {who ? ` · ${who}` : ''}
                         {price ? ` · ${price}` : ''}

@@ -8,26 +8,20 @@ export function HomeHeroCtas() {
 
   if (!ready) {
     return (
-      <div className="hero-enter mt-8 flex flex-wrap gap-3" aria-hidden>
-        <span className="h-10 w-36 rounded-soft bg-white/20" />
-        <span className="h-10 w-28 rounded-soft bg-white/10" />
+      <div className="hero-enter mt-9 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:gap-3" aria-hidden>
+        <span className="h-11 w-full rounded-soft bg-white/15 sm:h-10 sm:w-36" />
+        <span className="h-11 w-full rounded-soft bg-white/8 sm:h-10 sm:w-28" />
       </div>
     );
   }
 
   if (isAuthenticated) {
     return (
-      <div className="hero-enter mt-8 flex flex-wrap gap-3">
-        <Link
-          href="/zgloszenie"
-          className="inline-flex items-center justify-center rounded-soft border border-white bg-white px-4 py-2.5 text-sm font-medium text-ink transition hover:bg-white/90"
-        >
+      <div className="hero-enter hero-actions mt-9 flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:gap-3">
+        <Link href="/zgloszenie" className="btn-on-dark no-underline">
           Nowe zgłoszenie
         </Link>
-        <Link
-          href="/zgloszenia"
-          className="inline-flex items-center justify-center rounded-soft border border-white/45 bg-transparent px-4 py-2.5 text-sm font-medium text-white transition hover:border-white hover:bg-white/10"
-        >
+        <Link href="/zgloszenia" className="btn-ghost-on-dark no-underline">
           Mój panel
         </Link>
       </div>
@@ -35,17 +29,11 @@ export function HomeHeroCtas() {
   }
 
   return (
-    <div className="hero-enter mt-8 flex flex-wrap gap-3">
-      <Link
-        href="/zgloszenie"
-        className="inline-flex items-center justify-center rounded-soft border border-white bg-white px-4 py-2.5 text-sm font-medium text-ink transition hover:bg-white/90"
-      >
+    <div className="hero-enter hero-actions mt-9 flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:gap-3">
+      <Link href="/zgloszenie" className="btn-on-dark no-underline">
         Nowe zgłoszenie
       </Link>
-      <Link
-        href="/logowanie"
-        className="inline-flex items-center justify-center rounded-soft border border-white/45 bg-transparent px-4 py-2.5 text-sm font-medium text-white transition hover:border-white hover:bg-white/10"
-      >
+      <Link href="/logowanie" className="btn-ghost-on-dark no-underline">
         Zaloguj się
       </Link>
     </div>

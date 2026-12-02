@@ -59,18 +59,33 @@ export function canEditSubmissionPhotos(status: SubmissionStatus): boolean {
   return status === 'NEW';
 }
 
-/** Twarde usunięcie (plików + rekordu) — tylko admin */
-export function canHardDeleteSubmission(role: UserRole, _status: SubmissionStatus): boolean {
-  return role === 'ADMIN';
+/** Soft-delete → archiwum — tylko admin, tylko aktywne */
+export function canArchiveSubmission(
+  role: UserRole,
+  _status: SubmissionStatus,
+  isArchived = false,
+): boolean {
+  return role === 'ADMIN' && !isArchived;
 }
 
-/** Soft-delete / archiwum — tylko admin */
-export function canArchiveSubmission(role: UserRole, _status: SubmissionStatus): boolean {
-  return role === 'ADMIN';
+/** Trwałe usunięcie — tylko admin i tylko z archiwum */
+export function canHardDeleteSubmission(
+  role: UserRole,
+  _status: SubmissionStatus,
+  isArchived = false,
+): boolean {
+  return role === 'ADMIN' && isArchived;
 }
 
-export function canDeleteSubmission(role: UserRole, status: SubmissionStatus): boolean {
-  return canHardDeleteSubmission(role, status) || canArchiveSubmission(role, status);
+export function canDeleteSubmission(
+  role: UserRole,
+  status: SubmissionStatus,
+  isArchived = false,
+): boolean {
+  return (
+    canArchiveSubmission(role, status, isArchived) ||
+    canHardDeleteSubmission(role, status, isArchived)
+  );
 }
 
 export const COLOR_MODES = ['BLACK_GREY', 'COLOR'] as const;
@@ -129,6 +144,13 @@ export const AUTH_ROUTES = {
 
 /** Limity uploadu zdjęć referencyjnych (FR-08) */
 export const REFERENCE_PHOTO = {
+  maxFiles: 5,
+  maxBytes: 5 * 1024 * 1024,
+  allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'] as const,
+} as const;
+
+/** Limity załączników w wątku wiadomości (projekty / akceptacja) */
+export const MESSAGE_ATTACHMENT = {
   maxFiles: 5,
   maxBytes: 5 * 1024 * 1024,
   allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'] as const,
@@ -229,6 +251,8 @@ export const SESSION_DOCUMENT_TYPE_LABELS: Record<SessionDocumentType, string> =
 export const SESSION_DOCUMENT_STATUSES = [
   'MISSING',
   'UPLOADED',
+  'APPROVED',
+  'REJECTED',
   'ON_SITE',
   'RECEIVED_ON_SITE',
 ] as const;
@@ -236,7 +260,9 @@ export type SessionDocumentStatus = (typeof SESSION_DOCUMENT_STATUSES)[number];
 
 export const SESSION_DOCUMENT_STATUS_LABELS: Record<SessionDocumentStatus, string> = {
   MISSING: 'Brak',
-  UPLOADED: 'Przesłano',
+  UPLOADED: 'Do weryfikacji',
+  APPROVED: 'Zaakceptowane',
+  REJECTED: 'Odrzucone',
   ON_SITE: 'Na miejscu',
   RECEIVED_ON_SITE: 'Odebrane na miejscu',
 };

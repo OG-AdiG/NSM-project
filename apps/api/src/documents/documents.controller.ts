@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Delete,
   Get,
@@ -121,6 +122,38 @@ export class DocumentsController {
     @Param('type', new ParseEnumPipe(SessionDocumentType)) type: SessionDocumentType,
   ) {
     return this.documents.markReceived(user, sessionId, type);
+  }
+
+  @Post('sessions/:sessionId/documents/:type/approve')
+  @Roles(Role.ARTIST, Role.ADMIN)
+  @ApiOperation({ summary: 'Akceptacja dokumentu wgranego online' })
+  @ApiParam({ name: 'type', enum: SessionDocumentType })
+  approve(
+    @CurrentUser() user: AuthUser,
+    @Param('sessionId') sessionId: string,
+    @Param('type', new ParseEnumPipe(SessionDocumentType)) type: SessionDocumentType,
+  ) {
+    return this.documents.approve(user, sessionId, type);
+  }
+
+  @Post('sessions/:sessionId/documents/:type/reject')
+  @Roles(Role.ARTIST, Role.ADMIN)
+  @ApiOperation({ summary: 'Odrzucenie dokumentu wgranego online' })
+  @ApiParam({ name: 'type', enum: SessionDocumentType })
+  @ApiBody({
+    required: false,
+    schema: {
+      type: 'object',
+      properties: { reason: { type: 'string' } },
+    },
+  })
+  reject(
+    @CurrentUser() user: AuthUser,
+    @Param('sessionId') sessionId: string,
+    @Param('type', new ParseEnumPipe(SessionDocumentType)) type: SessionDocumentType,
+    @Body() body?: { reason?: string },
+  ) {
+    return this.documents.reject(user, sessionId, type, body?.reason);
   }
 
   @Delete('sessions/:sessionId/documents/:type')

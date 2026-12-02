@@ -12,7 +12,7 @@ import { MailService } from '../mail/mail.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PricingService } from '../pricing/pricing.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { REFERENCE_PHOTO } from '../storage/photo-limits';
+import { MESSAGE_ATTACHMENT, REFERENCE_PHOTO } from '../storage/photo-limits';
 import { StorageService } from '../storage/storage.service';
 import { AuthUser } from '../auth/types';
 import { AssignArtistDto } from './dto/assign-artist.dto';
@@ -21,6 +21,9 @@ import { CreateQuoteDto } from './dto/create-quote.dto';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
 import { RejectSubmissionDto } from './dto/reject-submission.dto';
 import { UpdateSubmissionStatusDto } from './dto/update-status.dto';
+import {
+  postSubmissionSystemEvents,
+} from '../common/submission-system-events';
 import {
   allowedNextStatuses,
   canArchive,
@@ -211,12 +214,21 @@ export class SubmissionsService {
 
     if (dto.status === SubmissionStatus.ACCEPTED) {
       await this.tryBookPreferredSlotAfterAccept(user, updated);
+    } else if (dto.status === SubmissionStatus.CANCELLED) {
+      await this.postSystemEvents(id, user.id, ['Zgłoszenie anulowane.']);
+    } else if (dto.status === SubmissionStatus.COMPLETED) {
+      await this.postSystemEvents(id, user.id, ['Projekt oznaczony jako zrealizowany.']);
+    } else if (dto.status === SubmissionStatus.NEW) {
+      await this.postSystemEvents(id, user.id, ['Zgłoszenie przywrócone jako nowe.']);
     }
 
     return this.enrich(user, updated);
   }
 
-  /** Po akceptacji wyceny — utwórz sesję z preferowanego slotu (jeśli nadal wolny). */
+  private async postSystemEvents(submissionId: string, authorId: string, events: string[]) {
+    await postSubmissionSystemEvents(this.prisma, submissionId, authorId, events);
+  }
+
   private async tryBookPreferredSlotAfterAccept(
     actor: AuthUser,
     submission: {
@@ -234,38 +246,33 @@ export class SubmissionsService {
     const endsAt = submission.preferredSlotEnd;
 
     if (!artistId || !startsAt || !endsAt) {
-      await this.prisma.submissionMessage.create({
-        data: {
-          submissionId: submission.id,
-          authorId: actor.id,
-          body:
-            'Wycena zaakceptowana. Umów termin sesji w sekcji rezerwacji na stronie zgłoszenia.',
-          system: true,
-        },
-      });
+      await this.postSystemEvents(submission.id, actor.id, [
+        'Wycena zaakceptowana.',
+        'Umów termin sesji w sekcji rezerwacji na stronie zgłoszenia.',
+      ]);
       return;
     }
 
     if (!(endsAt > startsAt) || startsAt.getTime() < Date.now() + 30 * 60 * 1000) {
-      await this.prisma.submissionMessage.create({
-        data: {
-          submissionId: submission.id,
-          authorId: actor.id,
-          body:
-            'Wycena zaakceptowana, ale preferowany termin jest już niedostępny. Wybierz nowy termin w sekcji rezerwacji.',
-          system: true,
-        },
-      });
+      await this.postSystemEvents(submission.id, actor.id, [
+        'Wycena zaakceptowana.',
+        'Preferowany termin jest już niedostępny.',
+        'Wybierz nowy termin w sekcji rezerwacji.',
+      ]);
       return;
     }
 
     const existing = await this.prisma.tattooSession.count({
       where: {
         submissionId: submission.id,
+        deletedAt: null,
         status: { not: SessionStatus.CANCELLED },
       },
     });
-    if (existing > 0) return;
+    if (existing > 0) {
+      await this.postSystemEvents(submission.id, actor.id, ['Wycena zaakceptowana.']);
+      return;
+    }
 
     try {
       const created = await this.prisma.tattooSession.create({
@@ -280,30 +287,47 @@ export class SubmissionsService {
           sessionIndex: 1,
         },
       });
-      await this.payments.createPendingForSession(created.id, submission.finalPricePln);
-      await this.prisma.submissionMessage.create({
-        data: {
-          submissionId: submission.id,
-          authorId: actor.id,
-          body: `Wycena zaakceptowana. Zarezerwowano preferowany termin: ${startsAt.toLocaleString('pl-PL')} – ${endsAt.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}. Opłać zadatek w Rezerwacjach, aby potwierdzić termin.`,
-          system: true,
-        },
+      const deposit = await this.payments.applyDepositPolicyForNewSession({
+        sessionId: created.id,
+        submissionId: submission.id,
+        finalPricePln: submission.finalPricePln,
       });
+      const day = startsAt.toLocaleDateString('pl-PL', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+      const from = startsAt.toLocaleTimeString('pl-PL', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const to = endsAt.toLocaleTimeString('pl-PL', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const events = [
+        'Wycena zaakceptowana.',
+        `Zarezerwowano preferowany termin: ${day}, ${from}–${to}.`,
+      ];
+      if (deposit.status === SessionStatus.AWAITING_DEPOSIT) {
+        events.push(
+          'Opłać jednorazowy zadatek projektu w Rezerwacjach — potwierdza wszystkie sesje tego zgłoszenia.',
+        );
+      } else {
+        events.push('Zadatek projektu był już opłacony — termin jest potwierdzony.');
+      }
+      await this.postSystemEvents(submission.id, actor.id, events);
     } catch (err) {
       this.logger.warn(
         `Nie udało się zarezerwować preferowanego slotu dla ${submission.id}: ${
           err instanceof Error ? err.message : String(err)
         }`,
       );
-      await this.prisma.submissionMessage.create({
-        data: {
-          submissionId: submission.id,
-          authorId: actor.id,
-          body:
-            'Wycena zaakceptowana, ale preferowany termin jest zajęty. Wybierz inny termin w sekcji rezerwacji.',
-          system: true,
-        },
-      });
+      await this.postSystemEvents(submission.id, actor.id, [
+        'Wycena zaakceptowana.',
+        'Preferowany termin jest zajęty.',
+        'Wybierz inny termin w sekcji rezerwacji.',
+      ]);
     }
   }
 
@@ -355,6 +379,18 @@ export class SubmissionsService {
       this.logger.warn('Nie wysłano maila z wyceną');
     }
 
+    const sessions = updated.sessionCount ?? 1;
+    const quoteEvents = [
+      `Wycena wysłana: ${updated.finalPricePln} zł · ${sessions} ${
+        sessions === 1 ? 'sesja' : sessions < 5 ? 'sesje' : 'sesji'
+      }.`,
+    ];
+    if (updated.quoteNote?.trim()) {
+      quoteEvents.push(`Notatka do wyceny: ${updated.quoteNote.trim()}`);
+    }
+    quoteEvents.push('Możesz zaakceptować wycenę albo napisać pytanie w wiadomościach.');
+    await this.postSystemEvents(id, user.id, quoteEvents);
+
     return this.enrich(user, updated);
   }
 
@@ -381,7 +417,15 @@ export class SubmissionsService {
         data: {
           submissionId: id,
           authorId: user.id,
-          body: `Odrzucenie: ${reason}`,
+          body: 'Zgłoszenie odrzucone.',
+          system: true,
+        },
+      });
+      await tx.submissionMessage.create({
+        data: {
+          submissionId: id,
+          authorId: user.id,
+          body: reason,
           system: true,
         },
       });
@@ -455,24 +499,43 @@ export class SubmissionsService {
       }
     }
 
+    const artistLabel =
+      updated.preferredArtist?.artistProfile?.displayName ||
+      [updated.preferredArtist?.firstName, updated.preferredArtist?.lastName]
+        .filter(Boolean)
+        .join(' ') ||
+      null;
+    await this.postSystemEvents(id, user.id, [
+      preferredArtistId && artistLabel
+        ? `Przypisano artystę: ${artistLabel}.`
+        : 'Usunięto przypisanie artysty.',
+    ]);
+
     return this.enrich(user, updated);
   }
 
   async remove(user: AuthUser, id: string, mode?: 'hard' | 'archive') {
-    const submission = await this.findOrFail(id);
+    // Archiwum + twarde usunięcie: musimy widzieć też soft-deleted
+    const submission = await this.findOrFail(id, true);
     this.assertCanView(user, submission.clientId, submission.preferredArtistId);
 
     if (user.role === Role.CLIENT && user.id !== submission.clientId) {
       throw new ForbiddenException('Brak dostępu do tego zgłoszenia');
     }
-    if (!canDeleteOrArchive(user.role, submission.status)) {
-      throw new ForbiddenException('Tego zgłoszenia nie można usunąć / zarchiwizować w obecnym statusie');
+
+    const isArchived = Boolean(submission.deletedAt);
+    if (!canDeleteOrArchive(user.role, submission.status, isArchived)) {
+      throw new ForbiddenException(
+        isArchived
+          ? 'Z archiwum można tylko trwale usunąć (admin)'
+          : 'Usunięcie przenosi zgłoszenie do archiwum (admin)',
+      );
     }
 
-    const allowHard = canHardDelete(user.role, submission.status);
-    const allowArchive = canArchive(user.role, submission.status);
+    const allowHard = canHardDelete(user.role, submission.status, isArchived);
+    const allowArchive = canArchive(user.role, submission.status, isArchived);
 
-    // Jawny wybór z UI; bez mode: preferuj archiwum gdy dostępne
+    // Bez mode: aktywne → archiwum, z archiwum → hard
     const resolved: 'hard' | 'archive' =
       mode === 'hard' || mode === 'archive'
         ? mode
@@ -482,7 +545,9 @@ export class SubmissionsService {
 
     if (resolved === 'archive') {
       if (!allowArchive) {
-        throw new ForbiddenException('Tego zgłoszenia nie można przenieść do archiwum');
+        throw new ForbiddenException(
+          'Zgłoszenie jest już w archiwum — użyj trwałego usunięcia',
+        );
       }
       await this.prisma.submission.update({
         where: { id },
@@ -492,7 +557,9 @@ export class SubmissionsService {
     }
 
     if (!allowHard) {
-      throw new ForbiddenException('Tego zgłoszenia nie można trwale usunąć');
+      throw new ForbiddenException(
+        'Najpierw przenieś zgłoszenie do archiwum, dopiero stamtąd usuń na zawsze',
+      );
     }
     for (const photo of submission.photos) {
       try {
@@ -534,18 +601,36 @@ export class SubmissionsService {
     const submission = await this.findOrFail(id, user.role === Role.ADMIN);
     this.assertCanView(user, submission.clientId, submission.preferredArtistId);
 
-    return this.prisma.submissionMessage.findMany({
+    const rows = await this.prisma.submissionMessage.findMany({
       where: { submissionId: id },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: {
         author: {
           select: { id: true, firstName: true, lastName: true, role: true, email: true },
         },
+        attachments: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            fileName: true,
+            mimeType: true,
+            sizeBytes: true,
+            objectKey: true,
+            createdAt: true,
+          },
+        },
       },
     });
+
+    return Promise.all(rows.map((row) => this.withAttachmentUrls(row)));
   }
 
-  async addMessage(user: AuthUser, id: string, dto: CreateMessageDto) {
+  async addMessage(
+    user: AuthUser,
+    id: string,
+    dto: CreateMessageDto,
+    files: Express.Multer.File[] = [],
+  ) {
     const submission = await this.findOrFail(id);
     this.assertCanView(user, submission.clientId, submission.preferredArtistId);
 
@@ -556,16 +641,86 @@ export class SubmissionsService {
       throw new BadRequestException('Nie można pisać w zamkniętym zgłoszeniu');
     }
 
+    const body = (dto.body ?? '').trim();
+    const uploads = files ?? [];
+    if (!body && uploads.length === 0) {
+      throw new BadRequestException('Dodaj treść wiadomości albo zdjęcie');
+    }
+    if (uploads.length > MESSAGE_ATTACHMENT.maxFiles) {
+      throw new BadRequestException(
+        `Można dołączyć maksymalnie ${MESSAGE_ATTACHMENT.maxFiles} zdjęć`,
+      );
+    }
+
+    const allowed = MESSAGE_ATTACHMENT.allowedMimeTypes as readonly string[];
+    for (const file of uploads) {
+      if (!allowed.includes(file.mimetype)) {
+        throw new BadRequestException('Dozwolone typy załączników: JPEG, PNG, WebP');
+      }
+      if (file.size > MESSAGE_ATTACHMENT.maxBytes) {
+        throw new BadRequestException(
+          `Plik jest za duży (max ${Math.round(MESSAGE_ATTACHMENT.maxBytes / (1024 * 1024))} MB)`,
+        );
+      }
+    }
+
     const message = await this.prisma.submissionMessage.create({
       data: {
         submissionId: id,
         authorId: user.id,
-        body: dto.body.trim(),
+        body,
         system: false,
       },
       include: {
         author: {
           select: { id: true, firstName: true, lastName: true, role: true, email: true },
+        },
+        attachments: true,
+      },
+    });
+
+    if (uploads.length > 0) {
+      for (const file of uploads) {
+        const objectKey = this.storage.buildMessageAttachmentKey(
+          id,
+          message.id,
+          file.originalname,
+        );
+        try {
+          await this.storage.uploadObject(objectKey, file.buffer, file.mimetype);
+        } catch {
+          throw new ServiceUnavailableException(
+            'Nie udało się zapisać załącznika w magazynie (MinIO).',
+          );
+        }
+        await this.prisma.messageAttachment.create({
+          data: {
+            messageId: message.id,
+            objectKey,
+            fileName: file.originalname,
+            mimeType: file.mimetype,
+            sizeBytes: file.size,
+          },
+        });
+      }
+    }
+
+    const full = await this.prisma.submissionMessage.findUniqueOrThrow({
+      where: { id: message.id },
+      include: {
+        author: {
+          select: { id: true, firstName: true, lastName: true, role: true, email: true },
+        },
+        attachments: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            fileName: true,
+            mimeType: true,
+            sizeBytes: true,
+            objectKey: true,
+            createdAt: true,
+          },
         },
       },
     });
@@ -593,16 +748,44 @@ export class SubmissionsService {
       }
     }
 
-    const preview = message.body.slice(0, 200);
+    const preview =
+      full.body.trim() ||
+      (full.attachments.length === 1
+        ? 'Załączono zdjęcie'
+        : full.attachments.length > 1
+          ? `Załączono ${full.attachments.length} zdjęcia`
+          : 'Nowa wiadomość');
     for (const to of recipients) {
       try {
-        await this.mail.sendSubmissionMessageEmail(to, link, preview);
+        await this.mail.sendSubmissionMessageEmail(to, link, preview.slice(0, 200));
       } catch {
         this.logger.warn(`Nie wysłano maila wiadomości do ${to}`);
       }
     }
 
-    return message;
+    return this.withAttachmentUrls(full);
+  }
+
+  private async withAttachmentUrls<
+    T extends {
+      attachments?: Array<{
+        id: string;
+        fileName: string;
+        mimeType: string;
+        sizeBytes: number;
+        objectKey: string;
+        createdAt: Date;
+      }>;
+    },
+  >(row: T) {
+    const attachments = await Promise.all(
+      (row.attachments ?? []).map(async (a) => {
+        const { objectKey, ...rest } = a;
+        const url = await this.storage.getSignedGetUrl(objectKey);
+        return { ...rest, url };
+      }),
+    );
+    return { ...row, attachments };
   }
 
   async addPhoto(
@@ -786,9 +969,21 @@ export class SubmissionsService {
     return {
       ...withPhotos,
       allowedStatuses: allowedNextStatuses(user.role, submission.status),
-      canDelete: canDeleteOrArchive(user.role, submission.status) && !submission.deletedAt,
-      canHardDelete: canHardDelete(user.role, submission.status),
-      canArchive: canArchive(user.role, submission.status),
+      canDelete: canDeleteOrArchive(
+        user.role,
+        submission.status,
+        Boolean(submission.deletedAt),
+      ),
+      canHardDelete: canHardDelete(
+        user.role,
+        submission.status,
+        Boolean(submission.deletedAt),
+      ),
+      canArchive: canArchive(
+        user.role,
+        submission.status,
+        Boolean(submission.deletedAt),
+      ),
       canEditPhotos:
         canEditPhotos(submission.status) &&
         (user.role === Role.CLIENT || user.role === Role.ADMIN),

@@ -1,10 +1,15 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CreateMessageDto {
-  @ApiProperty({ example: 'Czy możemy lekko zmniejszyć motyw?' })
+  @ApiPropertyOptional({
+    example: 'Propozycja projektu — daj znać, czy OK.',
+    description: 'Tekst opcjonalny, gdy są załączniki zdjęć',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value : value == null ? '' : String(value)))
   @IsString()
-  @MinLength(1, { message: 'Wiadomość nie może być pusta' })
   @MaxLength(4000)
-  body!: string;
+  body?: string;
 }

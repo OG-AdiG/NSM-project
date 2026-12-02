@@ -21,7 +21,7 @@ export default function LoginPage() {
   return (
     <AuthForm
       title="Logowanie"
-      subtitle="Zaloguj się do konta NSM."
+      subtitle="Zaloguj się do konta w studiu NSM Ink."
       submitLabel="Zaloguj"
       onSubmit={async () => {
         const data = await apiFetch<LoginResponse>('/auth/login', {

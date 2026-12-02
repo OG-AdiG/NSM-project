@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { AuthForm, Field } from '@/components/auth-form';
+import { AuthForm, AuthMessage, Field } from '@/components/auth-form';
 import { apiFetch } from '@/lib/api';
 
 export default function RegisterPage() {
@@ -16,23 +16,24 @@ export default function RegisterPage() {
 
   if (done) {
     return (
-      <main className="page-narrow justify-center">
-        <h1 className="display !text-3xl">Sprawdź skrzynkę e-mail</h1>
-        <p className="lede">
-          Konto zostało utworzone. Wysłaliśmy link potwierdzający na adres{' '}
-          <strong className="text-ink">{email}</strong>. Po weryfikacji możesz się zalogować.
-        </p>
-        <Link href="/logowanie" className="btn-primary self-start">
-          Przejdź do logowania
-        </Link>
-      </main>
+      <AuthMessage
+        title="Sprawdź skrzynkę e-mail"
+        action={
+          <Link href="/logowanie" className="btn-primary no-underline">
+            Przejdź do logowania
+          </Link>
+        }
+      >
+        Konto zostało utworzone. Wysłaliśmy link potwierdzający na adres{' '}
+        <strong className="text-ink">{email}</strong>. Po weryfikacji możesz się zalogować.
+      </AuthMessage>
     );
   }
 
   return (
     <AuthForm
       title="Rejestracja"
-      subtitle="Załóż konto klienta."
+      subtitle="Załóż konto klienta w studiu NSM Ink."
       submitLabel="Utwórz konto"
       onSubmit={async () => {
         await apiFetch('/auth/register', {

@@ -5,7 +5,6 @@ from PIL import Image
 src = Path(
     r"C:\Users\Adrian\.cursor\projects\c-Users-Adrian-Desktop-Praca-in-ynierska\assets\nsm-ink-logo.jpg"
 )
-web_app = Path(r"C:\Users\Adrian\Desktop\Praca_inżynierska\apps\web\src\app")
 web_public = Path(r"C:\Users\Adrian\Desktop\Praca_inżynierska\apps\web\public")
 brand = web_public / "brand"
 brand.mkdir(parents=True, exist_ok=True)
@@ -24,12 +23,11 @@ master = flat.resize((1024, 1024), Image.Resampling.LANCZOS)
 master.save(brand / "nsm-ink-logo.png", optimize=True)
 master.save(brand / "nsm-ink-logo.jpg", quality=95, optimize=True)
 
+# Tylko public/ — nie duplikuj w src/app (Next: conflicting public file and page)
 icon = flat.resize((512, 512), Image.Resampling.LANCZOS)
-icon.save(web_app / "icon.png", optimize=True)
 icon.save(web_public / "icon.png", optimize=True)
 
 apple = flat.resize((180, 180), Image.Resampling.LANCZOS)
-apple.save(web_app / "apple-icon.png", optimize=True)
 apple.save(web_public / "apple-icon.png", optimize=True)
 
 sizes = [(16, 16), (32, 32), (48, 48)]
@@ -40,4 +38,4 @@ ico_images[0].save(ico_path, format="ICO", sizes=sizes, append_images=ico_images
 icon.resize((32, 32), Image.Resampling.LANCZOS).save(web_public / "favicon-32.png", optimize=True)
 icon.resize((16, 16), Image.Resampling.LANCZOS).save(web_public / "favicon-16.png", optimize=True)
 
-print("exported", ico_path.exists(), (web_app / "icon.png").stat().st_size)
+print("exported", ico_path.exists(), (web_public / "icon.png").stat().st_size)

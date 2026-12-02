@@ -1,6 +1,7 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Newsreader, Source_Sans_3 } from 'next/font/google';
 import { AuthProvider } from '@/components/auth-provider';
+import { NotificationsProvider } from '@/components/notifications-provider';
 import { SiteHeader } from '@/components/site-header';
 import './globals.css';
 
@@ -29,15 +30,29 @@ export const metadata: Metadata = {
     ],
     apple: [{ url: '/apple-icon.png', sizes: '180x180', type: 'image/png' }],
   },
+  appleWebApp: {
+    capable: true,
+    title: 'NSM Ink',
+    statusBarStyle: 'default',
+  },
+};
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#fafafa',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="pl" className={`${display.variable} ${sans.variable}`}>
-      <body>
+      <body className="overflow-x-hidden">
         <AuthProvider>
-          <SiteHeader />
-          {children}
+          <NotificationsProvider>
+            <SiteHeader />
+            {children}
+          </NotificationsProvider>
         </AuthProvider>
       </body>
     </html>

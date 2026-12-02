@@ -69,6 +69,11 @@ export class StorageService implements OnModuleInit {
     return `sessions/${sessionId}/documents/${typeSafe}/${randomUUID()}-${safe}`;
   }
 
+  buildMessageAttachmentKey(submissionId: string, messageId: string, originalName: string) {
+    const safe = originalName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+    return `submissions/${submissionId}/messages/${messageId}/${randomUUID()}-${safe}`;
+  }
+
   async uploadObject(key: string, body: Buffer, contentType: string) {
     if (!this.bucketReady) {
       await this.ensureBucket();

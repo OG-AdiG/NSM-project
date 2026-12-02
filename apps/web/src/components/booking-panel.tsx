@@ -10,25 +10,36 @@ import {
   SessionStatus,
   SessionType,
 } from '@nsm/shared';
+import { SessionReschedulePanel } from '@/components/session-reschedule';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getAccessToken } from '@/lib/auth-storage';
+import { notifyLiveRefresh, useLivePoll } from '@/lib/live-refresh';
+
+type ProjectSession = {
+  id: string;
+  artistId: string;
+  sessionIndex: number;
+  startsAt: string;
+  endsAt: string;
+  status: SessionStatus;
+  canPayDeposit?: boolean;
+  canCancel?: boolean;
+  canReschedule?: boolean;
+  canComplete?: boolean;
+  depositAmountPln?: number | null;
+  depositExpiresAt?: string | null;
+  changeDeadlineAt?: string | null;
+  changeWindowHours?: number | null;
+};
 
 type ProjectProgress = {
   plannedSessions: number;
   bookedSessions: number;
   completedSessions: number;
   remainingSessions: number;
+  nextSessionIndex?: number | null;
   canBookMore: boolean;
-  sessions: Array<{
-    id: string;
-    sessionIndex: number;
-    startsAt: string;
-    endsAt: string;
-    status: SessionStatus;
-    canPayDeposit?: boolean;
-    depositAmountPln?: number | null;
-    depositExpiresAt?: string | null;
-  }>;
+  sessions: ProjectSession[];
 };
 
 type Slot = { startsAt: string; endsAt: string };
@@ -80,7 +91,9 @@ export function BookingPanel({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [payBusy, setPayBusy] = useState<string | null>(null);
+  const [actBusy, setActBusy] = useState<string | null>(null);
   const [justBookedId, setJustBookedId] = useState<string | null>(null);
+  const [rescheduleId, setRescheduleId] = useState<string | null>(null);
 
   const initialDate =
     toLocalDateInput(preferredDate) ||
@@ -116,6 +129,12 @@ export function BookingPanel({
     reloadProgress().catch((err: Error) => setError(err.message));
   }, [reloadProgress, status]);
 
+  useLivePoll(reloadProgress, {
+    intervalMs: 2000,
+    enabled: status === 'ACCEPTED' || status === 'COMPLETED',
+    key: submissionId,
+  });
+
   useEffect(() => {
     if (!artistId || status !== 'ACCEPTED') {
       setSlots([]);
@@ -145,20 +164,25 @@ export function BookingPanel({
     setPending(true);
     setError(null);
     try {
-      const created = await apiFetch<{ id: string }>('/sessions', {
-        method: 'POST',
-        accessToken: token,
-        body: JSON.stringify({
-          artistId,
-          submissionId,
-          startsAt: slot.startsAt,
-          endsAt: slot.endsAt,
-          type: sessionType,
-        }),
-      });
-      setJustBookedId(created.id);
+      const created = await apiFetch<{ id: string; status?: SessionStatus; canPayDeposit?: boolean }>(
+        '/sessions',
+        {
+          method: 'POST',
+          accessToken: token,
+          body: JSON.stringify({
+            artistId,
+            submissionId,
+            startsAt: slot.startsAt,
+            endsAt: slot.endsAt,
+            type: sessionType,
+          }),
+        },
+      );
+      // Toast o zadatku tylko gdy projekt naprawdę go jeszcze wymaga
+      setJustBookedId(created.canPayDeposit ? created.id : null);
       setSelectedSlot(null);
       await reloadProgress();
+      notifyLiveRefresh({ scope: 'sessions' });
       const { from, to } = dayRangeIso(date);
       const res = await apiFetch<{ slots: Slot[] }>(
         `/artists/${artistId}/slots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&durationMinutes=${durationMinutes}`,
@@ -189,10 +213,55 @@ export function BookingPanel({
     }
   }
 
+  async function cancelSession(sessionId: string) {
+    if (!confirm('Anulować ten termin? Slot zwolni się i będzie można umówić ponownie.')) return;
+    const token = getAccessToken();
+    if (!token) return;
+    setActBusy(sessionId);
+    setError(null);
+    try {
+      await apiFetch(`/sessions/${sessionId}/cancel`, {
+        method: 'PATCH',
+        accessToken: token,
+      });
+      if (rescheduleId === sessionId) setRescheduleId(null);
+      if (justBookedId === sessionId) setJustBookedId(null);
+      await reloadProgress();
+      notifyLiveRefresh({ scope: 'sessions' });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Nie udało się anulować');
+    } finally {
+      setActBusy(null);
+    }
+  }
+
+  async function completeSession(sessionId: string) {
+    const token = getAccessToken();
+    if (!token) return;
+    setActBusy(sessionId);
+    setError(null);
+    try {
+      await apiFetch(`/sessions/${sessionId}/complete`, {
+        method: 'PATCH',
+        accessToken: token,
+      });
+      await reloadProgress();
+      notifyLiveRefresh({ scope: 'sessions' });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Nie udało się zakończyć sesji');
+    } finally {
+      setActBusy(null);
+    }
+  }
+
   if (status !== 'ACCEPTED' && status !== 'COMPLETED') return null;
 
+  const actionable = progress?.sessions.filter(
+    (s) => s.canPayDeposit || s.canReschedule || s.canCancel || s.canComplete,
+  );
+
   return (
-    <section className="border-t border-paper-line pt-8">
+    <section className="section-card">
       <div>
         <h2 className="section-title">Rezerwacja terminu</h2>
         {progress ? (
@@ -209,167 +278,253 @@ export function BookingPanel({
       </div>
 
       <div className="mt-4 flex flex-col gap-4">
+        {justBookedId ? (
+          <div className="alert text-sm">
+            <p className="font-medium text-ink">
+              Termin zarezerwowany — opłać jednorazowy zadatek projektu.
+            </p>
+            <p className="mt-1 text-ink-muted">
+              Jedna wpłata potwierdza wszystkie sesje tego zgłoszenia. Bez niej slot zwolni się w
+              ciągu godziny.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={payBusy === justBookedId}
+                onClick={() => void payDeposit(justBookedId)}
+                className="btn-primary btn-sm"
+              >
+                {payBusy === justBookedId ? 'Przekierowuję…' : 'Zapłać zadatek'}
+              </button>
+              <Link href="/rezerwacje" className="btn-text text-xs">
+                Przejdź do rezerwacji
+              </Link>
+            </div>
+          </div>
+        ) : null}
 
-      {justBookedId ? (
-        <div className="border border-paper-line bg-paper-soft px-4 py-3 text-sm">
-          <p className="font-medium text-ink">Termin zarezerwowany — opłać zadatek, aby go potwierdzić.</p>
-          <p className="mt-1 text-ink-muted">
-            Bez wpłaty w ciągu godziny slot zostanie zwolniony.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-3">
+        {progress && progress.sessions.length > 0 ? (
+          <ul className="flex flex-col gap-2 text-sm">
+            {progress.sessions.map((s) => (
+              <li key={s.id} className="list-row !py-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <span>
+                    {progress.plannedSessions > 1
+                      ? `Sesja ${s.sessionIndex} z ${progress.plannedSessions}`
+                      : `Sesja ${s.sessionIndex}`}
+                    : {new Date(s.startsAt).toLocaleString('pl-PL')} –{' '}
+                    {new Date(s.endsAt).toLocaleTimeString('pl-PL', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}{' '}
+                    · {SESSION_STATUS_LABELS[s.status]}
+                    {s.canPayDeposit && s.depositAmountPln != null
+                      ? ` · zadatek ${s.depositAmountPln} zł`
+                      : ''}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {s.canPayDeposit ? (
+                      <button
+                        type="button"
+                        disabled={payBusy === s.id}
+                        onClick={() => void payDeposit(s.id)}
+                        className="btn-primary btn-sm"
+                      >
+                        {payBusy === s.id ? '…' : 'Zapłać zadatek'}
+                      </button>
+                    ) : null}
+                    {s.canReschedule ? (
+                      <button
+                        type="button"
+                        disabled={actBusy === s.id}
+                        onClick={() =>
+                          setRescheduleId((cur) => (cur === s.id ? null : s.id))
+                        }
+                        className="btn-ghost btn-sm"
+                      >
+                        {rescheduleId === s.id ? 'Zamknij zmianę' : 'Zmień termin'}
+                      </button>
+                    ) : null}
+                    {s.canComplete ? (
+                      <button
+                        type="button"
+                        disabled={actBusy === s.id}
+                        onClick={() => void completeSession(s.id)}
+                        className="btn-ghost btn-sm"
+                      >
+                        {actBusy === s.id ? '…' : 'Zakończ'}
+                      </button>
+                    ) : null}
+                    {s.canCancel ? (
+                      <button
+                        type="button"
+                        disabled={actBusy === s.id}
+                        onClick={() => void cancelSession(s.id)}
+                        className="btn-danger text-xs"
+                      >
+                        Anuluj
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                {rescheduleId === s.id ? (
+                  <SessionReschedulePanel
+                    sessionId={s.id}
+                    artistId={s.artistId || artistId || ''}
+                    currentStartsAt={s.startsAt}
+                    currentEndsAt={s.endsAt}
+                    onCancelEdit={() => setRescheduleId(null)}
+                    onDone={async () => {
+                      setRescheduleId(null);
+                      await reloadProgress();
+                      notifyLiveRefresh({ scope: 'sessions' });
+                    }}
+                  />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        {actionable && actionable.length > 0 ? (
+          <div className="flex flex-col gap-3">
+            {actionable.some((s) => s.canPayDeposit) ? (
+              <section className="success-banner rounded-soft border border-paper-line px-4 py-3" role="status">
+                <p className="section-title text-base">Opłać zadatek</p>
+                <p className="mt-1 text-sm text-ink-muted">
+                  Termin czeka na wpłatę. Bez zadatku slot zwolni się automatycznie.
+                </p>
+              </section>
+            ) : null}
+            {actionable.some((s) => s.canReschedule || s.canCancel) ? (
+              <section className="success-banner rounded-soft border border-paper-line px-4 py-3" role="status">
+                <p className="section-title text-base">Zmiana lub anulowanie</p>
+                <p className="mt-1 text-sm text-ink-muted">
+                  Możesz zmienić termin albo anulować sesję bezpośrednio na liście powyżej — w
+                  oknie zgodnym z regulaminem studia.
+                </p>
+              </section>
+            ) : null}
+            {actionable.some((s) => s.canComplete) ? (
+              <section className="success-banner rounded-soft border border-paper-line px-4 py-3" role="status">
+                <p className="section-title text-base">Sesja do zakończenia</p>
+                <p className="mt-1 text-sm text-ink-muted">
+                  Po wizycie oznacz sesję jako zakończoną przyciskiem przy terminie.
+                </p>
+              </section>
+            ) : null}
+          </div>
+        ) : null}
+
+        {progress?.canBookMore && artistId ? (
+          <div className="panel flex flex-col gap-3">
+            <p className="text-sm font-medium">
+              {progress.plannedSessions > 1 && progress.nextSessionIndex
+                ? `Umów sesję ${progress.nextSessionIndex} z ${progress.plannedSessions}`
+                : progress.bookedSessions === 0
+                  ? 'Umów sesję'
+                  : 'Umów kolejną sesję'}
+            </p>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="field">
+                <span className="field-label">Data</span>
+                <input
+                  type="date"
+                  required
+                  min={minDate}
+                  max={maxDate}
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="field-input"
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">Czas trwania</span>
+                <select
+                  value={durationMinutes}
+                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                  className="field-input"
+                >
+                  {DURATION_OPTIONS.map((m) => (
+                    <option key={m} value={m}>
+                      {m} min
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                <span className="field-label">Typ</span>
+                <select
+                  value={sessionType}
+                  onChange={(e) => setSessionType(e.target.value as SessionType)}
+                  className="field-input"
+                >
+                  {SESSION_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {SESSION_TYPE_LABELS[t]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <span className="text-sm font-medium">Godzina</span>
+              {loadingSlots ? (
+                <p className="text-sm text-ink-faint">Szukam wolnych godzin…</p>
+              ) : slots.length === 0 ? (
+                <p className="text-sm text-ink-muted">
+                  Brak wolnych terminów w tym dniu. Wybierz inną datę albo sprawdź grafik artysty.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {slots.map((s) => {
+                    const label = new Date(s.startsAt).toLocaleTimeString('pl-PL', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                    const active = selectedSlot === s.startsAt;
+                    return (
+                      <button
+                        key={s.startsAt}
+                        type="button"
+                        disabled={pending}
+                        onClick={() => setSelectedSlot(s.startsAt)}
+                        className={`chip ${active ? 'chip-active' : ''} disabled:opacity-45`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
-              disabled={payBusy === justBookedId}
-              onClick={() => void payDeposit(justBookedId)}
-              className="btn-primary btn-sm"
+              disabled={pending || !selectedSlot}
+              onClick={() => void book()}
+              className="self-start btn-primary"
             >
-              {payBusy === justBookedId ? 'Przekierowuję…' : 'Zapłać zadatek'}
+              {pending ? 'Rezerwuję…' : 'Zarezerwuj termin'}
             </button>
-            <Link href="/rezerwacje" className="btn-text text-xs">
-              Przejdź do rezerwacji
-            </Link>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {progress && progress.sessions.length > 0 ? (
-        <ul className="flex flex-col gap-2 text-sm">
-          {progress.sessions.map((s) => (
-            <li
-              key={s.id}
-              className="flex flex-wrap items-center justify-between gap-2 border border-paper-line px-3 py-2"
-            >
-              <span>
-                Sesja #{s.sessionIndex}: {new Date(s.startsAt).toLocaleString('pl-PL')} –{' '}
-                {new Date(s.endsAt).toLocaleTimeString('pl-PL', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}{' '}
-                · {SESSION_STATUS_LABELS[s.status]}
-                {s.canPayDeposit && s.depositAmountPln != null
-                  ? ` · zadatek ${s.depositAmountPln} zł`
-                  : ''}
-              </span>
-              {s.canPayDeposit ? (
-                <button
-                  type="button"
-                  disabled={payBusy === s.id}
-                  onClick={() => void payDeposit(s.id)}
-                  className="btn-primary btn-sm"
-                >
-                  {payBusy === s.id ? '…' : 'Zapłać zadatek'}
-                </button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      {progress?.canBookMore && artistId ? (
-        <div className="panel flex flex-col gap-3">
-          <p className="text-sm font-medium">
-            {progress.bookedSessions === 0 ? 'Umów pierwszą sesję' : 'Umów kolejną sesję'}
+        {!artistId && status === 'ACCEPTED' ? (
+          <p className="text-sm text-ink-muted">
+            Aby rezerwować terminy, zgłoszenie musi mieć przypisanego artystę.
           </p>
+        ) : null}
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">Data</span>
-              <input
-                type="date"
-                required
-                min={minDate}
-                max={maxDate}
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="field-input"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">Czas trwania</span>
-              <select
-                value={durationMinutes}
-                onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                className="field-input"
-              >
-                {DURATION_OPTIONS.map((m) => (
-                  <option key={m} value={m}>
-                    {m} min
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">Typ</span>
-              <select
-                value={sessionType}
-                onChange={(e) => setSessionType(e.target.value as SessionType)}
-                className="field-input"
-              >
-                {SESSION_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {SESSION_TYPE_LABELS[t]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <span className="text-sm font-medium">Godzina</span>
-            {loadingSlots ? (
-              <p className="text-sm text-ink-faint">Szukam wolnych godzin…</p>
-            ) : slots.length === 0 ? (
-              <p className="text-sm text-ink-muted">
-                Brak wolnych terminów w tym dniu. Wybierz inną datę albo sprawdź grafik artysty.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {slots.map((s) => {
-                  const label = new Date(s.startsAt).toLocaleTimeString('pl-PL', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  });
-                  const active = selectedSlot === s.startsAt;
-                  return (
-                    <button
-                      key={s.startsAt}
-                      type="button"
-                      disabled={pending}
-                      onClick={() => setSelectedSlot(s.startsAt)}
-                      className={`chip ${active ? 'chip-active' : ''} disabled:opacity-45`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            disabled={pending || !selectedSlot}
-            onClick={() => void book()}
-            className="self-start btn-primary"
-          >
-            {pending ? 'Rezerwuję…' : 'Zarezerwuj termin'}
-          </button>
-        </div>
-      ) : null}
-
-      {!artistId && status === 'ACCEPTED' ? (
-        <p className="text-sm text-ink-muted">
-          Aby rezerwować terminy, zgłoszenie musi mieć przypisanego artystę.
-        </p>
-      ) : null}
-
-      {error ? (
-        <p className="alert" role="alert">
-          {error}
-        </p>
-      ) : null}
+        {error ? (
+          <p className="alert" role="alert">
+            {error}
+          </p>
+        ) : null}
       </div>
     </section>
   );

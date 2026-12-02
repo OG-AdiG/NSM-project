@@ -66,12 +66,20 @@ enum SessionDocumentType {
   HEALTH_QUESTIONNAIRE
 }
 
-/// Status dokumentu — miękki gate (upload lub doniesienie na miejscu)
+/// Status dokumentu — upload online wymaga akceptacji artysty; albo podpis na miejscu
 enum SessionDocumentStatus {
   MISSING
   UPLOADED
+  APPROVED
+  REJECTED
   ON_SITE
   RECEIVED_ON_SITE
+}
+
+/// Co użytkownik już „zobaczył” (nieprzeczytane wiadomości / nowe sesje)
+enum SeenEntityKind {
+  SUBMISSION_THREAD
+  SESSION
 }
 
 model User {
@@ -96,6 +104,21 @@ model User {
   absences               ArtistAbsence[]
   sessionsAsArtist       TattooSession[]      @relation("SessionArtist")
   sessionsAsClient       TattooSession[]      @relation("SessionClient")
+  entitySeen             UserEntitySeen[]
+}
+
+model UserEntitySeen {
+  id        String         @id @default(cuid())
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      SeenEntityKind
+  entityId  String
+  seenAt    DateTime       @default(now())
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@unique([userId, kind, entityId])
+  @@index([userId, kind])
 }
 
 model AuthToken {
@@ -211,13 +234,28 @@ model SubmissionMessage {
   submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
   authorId     String
   author       User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  body         String
+  body         String     @default("")
   /// true = wpis systemowy (np. powód odrzucenia)
   system       Boolean    @default(false)
   createdAt    DateTime   @default(now())
+  attachments  MessageAttachment[]
 
   @@index([submissionId, createdAt])
   @@index([authorId])
+}
+
+/// Zdjęcia w wiadomości (np. projekt do akceptacji)
+model MessageAttachment {
+  id        String            @id @default(cuid())
+  messageId String
+  message   SubmissionMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  objectKey String
+  fileName  String
+  mimeType  String
+  sizeBytes Int
+  createdAt DateTime          @default(now())
+
+  @@index([messageId])
 }
 
 /// Cotygodniowy grafik artysty (FR-13) — minuty od północy, weekday ISO 1=pon … 7=nd
@@ -262,6 +300,8 @@ model TattooSession {
   /// Numer sesji w projekcie wieloetapowym (FR-16)
   sessionIndex Int           @default(1)
   notes        String?
+  /// Soft-delete → archiwum (admin); twarde usunięcie dopiero stąd
+  deletedAt    DateTime?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   deposits     DepositPayment[]
@@ -271,6 +311,7 @@ model TattooSession {
   @@index([clientId, startsAt])
   @@index([submissionId, sessionIndex])
   @@index([status])
+  @@index([deletedAt])
 }
 
 /// Dokument sesji: zgoda / ankieta (FR-22–23) — plik w MinIO lub „na miejscu”

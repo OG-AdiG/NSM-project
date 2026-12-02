@@ -90,6 +90,8 @@ Zgodnie z założeniami z rozdziału 1.7 pracy.
 
 ## Zadatek Stripe (FR-19)
 
+Zadatek jest **jednorazowy na zgłoszenie (projekt)**: pierwsza rezerwacja tworzy PENDING; kolejne sesje tego samego `submissionId` nie generują drugiej płatności. Po `checkout.session.completed` potwierdzane są wszystkie sesje projektu w `AWAITING_DEPOSIT`.
+
 - Kwota z env: `DEPOSIT_PERCENT` + `DEPOSIT_MIN_PLN` (domyślnie 30% / min 100 zł) od `finalPricePln`; bez wyceny → minimum.
 - Hold: `DEPOSIT_HOLD_MINUTES` (domyślnie 60) — po wygaśnięciu `DepositPayment` → `EXPIRED`, sesja `CANCELLED` (EXCLUDE przestaje blokować).
 - Checkout: `POST /sessions/:id/deposit/checkout` → Stripe Checkout Session (hosted).

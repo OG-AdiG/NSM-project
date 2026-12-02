@@ -29,16 +29,28 @@ export function canEditPhotos(status: SubmissionStatus): boolean {
   return status === SubmissionStatus.NEW;
 }
 
-/** Twarde usunięcie (z plikami) — tylko admin */
-export function canHardDelete(role: Role, _status: SubmissionStatus): boolean {
-  return role === Role.ADMIN;
+/** Soft-delete → archiwum — tylko admin, tylko aktywne */
+export function canArchive(
+  role: Role,
+  _status: SubmissionStatus,
+  isArchived = false,
+): boolean {
+  return role === Role.ADMIN && !isArchived;
 }
 
-/** Soft-delete → archiwum — tylko admin */
-export function canArchive(role: Role, _status: SubmissionStatus): boolean {
-  return role === Role.ADMIN;
+/** Trwałe usunięcie — tylko admin i tylko z archiwum */
+export function canHardDelete(
+  role: Role,
+  _status: SubmissionStatus,
+  isArchived = false,
+): boolean {
+  return role === Role.ADMIN && isArchived;
 }
 
-export function canDeleteOrArchive(role: Role, status: SubmissionStatus): boolean {
-  return canHardDelete(role, status) || canArchive(role, status);
+export function canDeleteOrArchive(
+  role: Role,
+  status: SubmissionStatus,
+  isArchived = false,
+): boolean {
+  return canArchive(role, status, isArchived) || canHardDelete(role, status, isArchived);
 }

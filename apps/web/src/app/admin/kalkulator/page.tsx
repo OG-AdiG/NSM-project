@@ -125,7 +125,7 @@ export default function AdminPricingPage() {
         title="Parametry kalkulatora"
         description="Bazy cenowe według rozmiaru, mnożniki stylu/koloru/miejsca oraz progi liczby sesji."
         backHref="/admin"
-        backLabel="← Panel admina"
+        backLabel="← Administracja"
       />
       <div className="page-wide !pt-10">
         {error ? (
@@ -139,46 +139,80 @@ export default function AdminPricingPage() {
           </p>
         ) : null}
 
-        <form onSubmit={(e) => void onSave(e)} className="grid max-w-3xl gap-4 sm:grid-cols-2">
-          {(
-            [
-              ['sizeBaseSmall', 'Baza: mały'],
-              ['sizeBaseMedium', 'Baza: średni'],
-              ['sizeBaseLarge', 'Baza: duży'],
-              ['sizeBaseSleeve', 'Baza: rękaw'],
-              ['sizeBaseDefault', 'Baza: domyślna'],
-              ['colorMult', 'Mnożnik koloru'],
-              ['partHardMult', 'Mnożnik miejsca trudnego'],
-              ['partLargeMult', 'Mnożnik większej okolicy'],
-              ['sessionsHighPln', 'Próg 3 sesji (max zł)'],
-              ['sessionsMidPln', 'Próg 2 sesji (max zł)'],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key} className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">{label}</span>
-              <input
-                type="number"
-                step="any"
-                required
-                value={form[key]}
-                onChange={(e) => num(key, e.target.value)}
-                className="field-input"
+        <form onSubmit={(e) => void onSave(e)} className="flex max-w-3xl flex-col gap-6">
+          <section className="section-card">
+            <h2 className="section-title">Bazy według rozmiaru</h2>
+            <p className="mt-1 text-sm text-ink-muted">Kwoty wyjściowe w zł przed mnożnikami.</p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {(
+                [
+                  ['sizeBaseSmall', 'Mały'],
+                  ['sizeBaseMedium', 'Średni'],
+                  ['sizeBaseLarge', 'Duży'],
+                  ['sizeBaseSleeve', 'Rękaw'],
+                  ['sizeBaseDefault', 'Domyślna'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="field">
+                  <span className="field-label">{label}</span>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={form[key]}
+                    onChange={(e) => num(key, e.target.value)}
+                    className="field-input"
+                  />
+                </label>
+              ))}
+            </div>
+          </section>
+
+          <section className="section-card">
+            <h2 className="section-title">Mnożniki i progi sesji</h2>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {(
+                [
+                  ['colorMult', 'Kolor'],
+                  ['partHardMult', 'Miejsce trudne'],
+                  ['partLargeMult', 'Większa okolica'],
+                  ['sessionsHighPln', 'Próg 3 sesji (max zł)'],
+                  ['sessionsMidPln', 'Próg 2 sesji (max zł)'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="field">
+                  <span className="field-label">{label}</span>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={form[key]}
+                    onChange={(e) => num(key, e.target.value)}
+                    className="field-input"
+                  />
+                </label>
+              ))}
+            </div>
+          </section>
+
+          <section className="section-card">
+            <h2 className="section-title">Mnożniki stylów</h2>
+            <p className="mt-1 text-sm text-ink-muted">
+              Jedna linia na styl, np. <code className="text-ink">fineline=1.15</code>
+            </p>
+            <label className="field mt-4">
+              <span className="sr-only">Mnożniki stylów</span>
+              <textarea
+                rows={8}
+                value={form.styleText}
+                onChange={(e) => setForm((f) => ({ ...f, styleText: e.target.value }))}
+                className="field-input font-mono text-xs"
               />
             </label>
-          ))}
+          </section>
 
-          <label className="flex flex-col gap-1 text-sm sm:col-span-2">
-            <span className="font-medium">Mnożniki stylów (jeden w linii: styl=1.25)</span>
-            <textarea
-              rows={8}
-              value={form.styleText}
-              onChange={(e) => setForm((f) => ({ ...f, styleText: e.target.value }))}
-              className="field-input font-mono text-xs"
-            />
-          </label>
-
-          <button type="submit" disabled={busy} className="btn-primary self-start sm:col-span-2">
-            {busy ? 'Zapisuję…' : 'Zapisz'}
+          <button type="submit" disabled={busy} className="btn-primary self-start">
+            {busy ? 'Zapisuję…' : 'Zapisz parametry'}
           </button>
         </form>
       </div>

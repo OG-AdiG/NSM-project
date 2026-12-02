@@ -20,6 +20,9 @@ export function AccountMenu({ user }: Props) {
     [user?.firstName, user?.lastName].filter(Boolean).join(' ') ||
     user?.email?.split('@')[0] ||
     'Konto';
+  const initials =
+    [user?.firstName?.[0], user?.lastName?.[0]].filter(Boolean).join('').toUpperCase() ||
+    displayName.slice(0, 1).toUpperCase();
 
   useEffect(() => {
     if (!open) return;
@@ -60,19 +63,25 @@ export function AccountMenu({ user }: Props) {
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        className="nav-link inline-flex items-center gap-1.5 text-ink"
+        className="inline-flex items-center gap-2 rounded-soft border border-paper-line bg-paper-pure py-1 pl-1 pr-2.5 text-sm text-ink transition hover:border-ink/25"
         aria-expanded={open}
         aria-haspopup="menu"
         aria-controls={menuId}
         onClick={() => setOpen((v) => !v)}
       >
-        <span>Konto</span>
+        <span
+          className="inline-flex h-7 w-7 items-center justify-center rounded-soft bg-ink text-[11px] font-medium tracking-wide text-white"
+          aria-hidden
+        >
+          {initials}
+        </span>
+        <span className="hidden max-w-[7rem] truncate sm:inline">{displayName}</span>
         <svg
           width="12"
           height="12"
           viewBox="0 0 12 12"
           aria-hidden
-          className={`transition duration-150 ${open ? 'rotate-180' : ''}`}
+          className={`text-ink-muted transition duration-150 ${open ? 'rotate-180' : ''}`}
         >
           <path
             d="M2.5 4.25 6 7.75l3.5-3.5"
@@ -89,13 +98,21 @@ export function AccountMenu({ user }: Props) {
         <div
           id={menuId}
           role="menu"
-          className="absolute right-0 top-[calc(100%+0.55rem)] z-50 w-56 overflow-hidden border border-paper-line bg-paper-pure py-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.08)]"
+          className="absolute right-0 top-[calc(100%+0.55rem)] z-50 w-[min(16rem,calc(100vw-1.5rem))] overflow-hidden rounded-soft border border-paper-line bg-paper-pure py-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.08)]"
         >
           <div className="border-b border-paper-line px-3.5 pb-2.5 pt-1.5">
             <p className="truncate text-sm font-medium text-ink">{displayName}</p>
             <p className="mt-0.5 truncate text-xs text-ink-faint">{user?.email}</p>
           </div>
 
+          <Link
+            href="/zgloszenia"
+            role="menuitem"
+            className="block px-3.5 py-2.5 text-sm text-ink no-underline transition hover:bg-paper-soft"
+            onClick={() => setOpen(false)}
+          >
+            Moje zgłoszenia
+          </Link>
           <Link
             href="/profil"
             role="menuitem"
@@ -112,42 +129,16 @@ export function AccountMenu({ user }: Props) {
           >
             Ustawienia
           </Link>
-          <Link
-            href="/zgloszenia"
-            role="menuitem"
-            className="block px-3.5 py-2.5 text-sm text-ink no-underline transition hover:bg-paper-soft"
-            onClick={() => setOpen(false)}
-          >
-            Panel
-          </Link>
-          <Link
-            href="/rezerwacje"
-            role="menuitem"
-            className="block px-3.5 py-2.5 text-sm text-ink no-underline transition hover:bg-paper-soft"
-            onClick={() => setOpen(false)}
-          >
-            Rezerwacje
-          </Link>
-          {(user?.role === 'ARTIST' || user?.role === 'ADMIN') && (
-            <Link
-              href="/grafik"
-              role="menuitem"
-              className="block px-3.5 py-2.5 text-sm text-ink no-underline transition hover:bg-paper-soft"
-              onClick={() => setOpen(false)}
-            >
-              Grafik
-            </Link>
-          )}
-          {user?.role === 'ADMIN' && (
+          {user?.role === 'ADMIN' ? (
             <Link
               href="/admin"
               role="menuitem"
               className="block px-3.5 py-2.5 text-sm text-ink no-underline transition hover:bg-paper-soft"
               onClick={() => setOpen(false)}
             >
-              Panel admina
+              Administracja
             </Link>
-          )}
+          ) : null}
 
           <div className="mt-1 border-t border-paper-line pt-1">
             <button

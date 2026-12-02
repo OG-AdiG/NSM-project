@@ -8,6 +8,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma, Role, SessionStatus, SubmissionStatus } from '@prisma/client';
 import { AuthUser } from '../auth/types';
+import {
+  formatSessionWhen,
+  postSubmissionSystemEvents,
+} from '../common/submission-system-events';
 import { DocumentsService } from '../documents/documents.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -77,27 +81,75 @@ export class SessionsService {
 
   private policyFlags(
     user: AuthUser,
-    row: { status: SessionStatus; startsAt: Date; clientId: string; artistId: string },
+    row: {
+      status: SessionStatus;
+      startsAt: Date;
+      clientId: string;
+      artistId: string;
+      deletedAt?: Date | null;
+    },
   ) {
     const minHours = this.changeMinHours();
+    const archived = Boolean(row.deletedAt);
     const active =
       row.status === SessionStatus.AWAITING_DEPOSIT ||
       row.status === SessionStatus.CONFIRMED;
-    const staffBypass =
-      user.role === Role.ADMIN ||
-      (user.role === Role.ARTIST && user.id === row.artistId);
+    const terminal =
+      row.status === SessionStatus.COMPLETED ||
+      row.status === SessionStatus.CANCELLED ||
+      row.status === SessionStatus.NO_SHOW;
+    const deadlineMs = row.startsAt.getTime() - minHours * 60 * 60 * 1000;
+    const baseMeta = {
+      changeWindowHours: minHours,
+      changeDeadlineAt: new Date(deadlineMs).toISOString(),
+      isArchived: archived,
+    };
+
+    // Admin: pełna kontrola; usuwanie = archiwum → potem twarde
+    if (user.role === Role.ADMIN) {
+      if (archived) {
+        return {
+          ...baseMeta,
+          canCancel: false,
+          canReschedule: false,
+          canReopen: false,
+          canArchive: false,
+          canDelete: true,
+          canRestore: true,
+          canComplete: false,
+          canConfirmManual: false,
+        };
+      }
+      return {
+        ...baseMeta,
+        canCancel: row.status !== SessionStatus.CANCELLED,
+        canReschedule: true,
+        canReopen: terminal,
+        canArchive: true,
+        canDelete: false,
+        canRestore: false,
+        canComplete: row.status === SessionStatus.CONFIRMED,
+        canConfirmManual: row.status === SessionStatus.AWAITING_DEPOSIT,
+      };
+    }
+
+    const staffBypass = user.role === Role.ARTIST && user.id === row.artistId;
     const clientOk =
       user.role === Role.CLIENT &&
       user.id === row.clientId &&
       this.canClientChangeOrCancel(row.status, row.startsAt, minHours);
-    const allowed = active && (staffBypass || clientOk);
-    const deadlineMs = row.startsAt.getTime() - minHours * 60 * 60 * 1000;
+    const allowed = !archived && active && (staffBypass || clientOk);
 
     return {
-      changeWindowHours: minHours,
-      changeDeadlineAt: new Date(deadlineMs).toISOString(),
+      ...baseMeta,
       canCancel: allowed,
       canReschedule: allowed,
+      canReopen: false,
+      canArchive: false,
+      canDelete: false,
+      canRestore: false,
+      canComplete: !archived && staffBypass && row.status === SessionStatus.CONFIRMED,
+      canConfirmManual: false,
     };
   }
 
@@ -113,12 +165,15 @@ export class SessionsService {
       clientId: string;
       artistId: string;
       startsAt: Date;
+      deletedAt?: Date | null;
     },
   >(user: AuthUser, row: T) {
     const pending = row.deposits?.find((d) => d.status === 'PENDING');
     const paid = row.deposits?.find((d) => d.status === 'PAID');
     const deposit = pending ?? paid ?? row.deposits?.[0] ?? null;
+    const archived = Boolean(row.deletedAt);
     const canPayDeposit =
+      !archived &&
       row.status === SessionStatus.AWAITING_DEPOSIT &&
       (!pending || pending.expiresAt.getTime() > Date.now()) &&
       (user.role === Role.CLIENT ? user.id === row.clientId : user.role === Role.ADMIN);
@@ -140,11 +195,72 @@ export class SessionsService {
       artistId: string;
       clientId: string;
       startsAt: Date;
+      submissionId?: string | null;
       deposits?: Array<{ status: string; amountPln: number; expiresAt: Date; paidAt: Date | null }>;
       status: SessionStatus;
     },
   >(user: AuthUser, row: T) {
-    const base = this.enrichSession(user, row);
+    let base = this.enrichSession(user, row);
+
+    // Jednorazowy zadatek projektu — jeśli już PAID (nawet na anulowanej sesji), potwierdź i nie kaź płacić
+    if (row.submissionId && row.status === SessionStatus.AWAITING_DEPOSIT) {
+      if (await this.payments.hasPaidDepositForSubmission(row.submissionId)) {
+        await this.payments.reconcilePaidProjectDeposit(row.submissionId);
+        const paid = await this.prisma.depositPayment.findFirst({
+          where: {
+            status: 'PAID',
+            session: { submissionId: row.submissionId },
+          },
+          orderBy: { paidAt: 'desc' },
+        });
+        base = {
+          ...base,
+          status: SessionStatus.CONFIRMED,
+          canPayDeposit: false,
+          depositAmountPln: paid?.amountPln ?? base.depositAmountPln,
+          depositStatus: paid?.status ?? 'PAID',
+          depositPaidAt: paid?.paidAt?.toISOString() ?? base.depositPaidAt,
+          depositExpiresAt: null,
+        };
+      } else if (!base.canPayDeposit) {
+        const projectPending = await this.payments.findActivePendingForSubmission(
+          row.submissionId,
+        );
+        if (projectPending) {
+          const canPay =
+            user.role === Role.ADMIN ||
+            (user.role === Role.CLIENT && user.id === row.clientId);
+          base = {
+            ...base,
+            canPayDeposit: canPay,
+            depositAmountPln: projectPending.amountPln,
+            depositExpiresAt: projectPending.expiresAt.toISOString(),
+            depositStatus: projectPending.status,
+          };
+        }
+      }
+    } else if (
+      row.status === SessionStatus.CONFIRMED &&
+      !base.depositPaidAt &&
+      row.submissionId
+    ) {
+      const paid = await this.prisma.depositPayment.findFirst({
+        where: {
+          status: 'PAID',
+          session: { submissionId: row.submissionId },
+        },
+        orderBy: { paidAt: 'desc' },
+      });
+      if (paid?.paidAt) {
+        base = {
+          ...base,
+          depositAmountPln: paid.amountPln,
+          depositStatus: paid.status,
+          depositPaidAt: paid.paidAt.toISOString(),
+        };
+      }
+    }
+
     const docs = await this.documents.summaryForSession(
       user,
       row.id,
@@ -157,16 +273,17 @@ export class SessionsService {
   private assertCanChangeOrCancel(
     user: AuthUser,
     row: { status: SessionStatus; startsAt: Date; clientId: string; artistId: string },
-    actionLabel: string,
+    actionLabel: 'anulować' | 'przełożyć',
   ) {
     this.assertCanView(user, row.clientId, row.artistId);
     const flags = this.policyFlags(user, row);
-    if (flags.canCancel) return;
+    if (actionLabel === 'przełożyć' ? flags.canReschedule : flags.canCancel) return;
 
     if (
-      row.status === SessionStatus.CANCELLED ||
-      row.status === SessionStatus.COMPLETED ||
-      row.status === SessionStatus.NO_SHOW
+      user.role !== Role.ADMIN &&
+      (row.status === SessionStatus.CANCELLED ||
+        row.status === SessionStatus.COMPLETED ||
+        row.status === SessionStatus.NO_SHOW)
     ) {
       throw new BadRequestException(`Tej sesji nie można ${actionLabel}`);
     }
@@ -267,7 +384,25 @@ export class SessionsService {
         include: sessionInclude,
       });
 
-      await this.payments.createPendingForSession(created.id, finalPricePln);
+      const deposit = await this.payments.applyDepositPolicyForNewSession({
+        sessionId: created.id,
+        submissionId,
+        finalPricePln,
+      });
+
+      const when = formatSessionWhen(startsAt, endsAt);
+      const bookEvents = [
+        sessionIndex > 1 || (submissionId && (await this.hasSiblingSessions(submissionId, created.id)))
+          ? `Zarezerwowano sesję ${sessionIndex}: ${when}.`
+          : `Zarezerwowano termin: ${when}.`,
+      ];
+      // Kafelek o zadatku tylko gdy trzeba go dopiero opłacić (nie przy każdej kolejnej sesji)
+      if (deposit.createdDeposit && deposit.status === SessionStatus.AWAITING_DEPOSIT) {
+        bookEvents.push(
+          'Opłać jednorazowy zadatek projektu w Rezerwacjach — potwierdza wszystkie sesje tego zgłoszenia.',
+        );
+      }
+      await postSubmissionSystemEvents(this.prisma, submissionId, user.id, bookEvents);
 
       const full = await this.prisma.tattooSession.findUniqueOrThrow({
         where: { id: created.id },
@@ -286,9 +421,20 @@ export class SessionsService {
     }
   }
 
-  async list(user: AuthUser, submissionId?: string) {
+  async list(
+    user: AuthUser,
+    opts: {
+      submissionId?: string;
+      page?: number;
+      pageSize?: number;
+      /** planned = aktywne; done = zakończone / anulowane */
+      tab?: 'planned' | 'done';
+      /** Tylko ADMIN — sesje soft-delete */
+      archived?: boolean;
+    } = {},
+  ) {
     const where: Prisma.TattooSessionWhereInput = {};
-    if (submissionId) where.submissionId = submissionId;
+    if (opts.submissionId) where.submissionId = opts.submissionId;
 
     if (user.role === Role.CLIENT) {
       where.clientId = user.id;
@@ -296,19 +442,62 @@ export class SessionsService {
       where.artistId = user.id;
     }
 
-    const rows = await this.prisma.tattooSession.findMany({
-      where,
-      orderBy: { startsAt: 'asc' },
-      include: sessionInclude,
-    });
-    return Promise.all(rows.map((r) => this.enrichWithDocuments(user, r)));
+    if (opts.archived) {
+      if (user.role !== Role.ADMIN) {
+        throw new ForbiddenException('Archiwum sesji tylko dla administratora');
+      }
+      where.deletedAt = { not: null };
+    } else {
+      where.deletedAt = null;
+    }
+
+    if (opts.tab === 'planned') {
+      where.status = {
+        in: [SessionStatus.AWAITING_DEPOSIT, SessionStatus.CONFIRMED],
+      };
+    } else if (opts.tab === 'done') {
+      where.status = {
+        in: [SessionStatus.COMPLETED, SessionStatus.CANCELLED, SessionStatus.NO_SHOW],
+      };
+    }
+
+    const pageSize = Math.min(100, Math.max(1, opts.pageSize ?? 10));
+    const page = Math.max(1, opts.page ?? 1);
+    const skip = (page - 1) * pageSize;
+
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.tattooSession.count({ where }),
+      this.prisma.tattooSession.findMany({
+        where,
+        orderBy: [{ startsAt: 'desc' }, { createdAt: 'desc' }],
+        skip,
+        take: pageSize,
+        include: sessionInclude,
+      }),
+    ]);
+
+    const items = await Promise.all(rows.map((r) => this.enrichWithDocuments(user, r)));
+    return {
+      items,
+      page,
+      pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      tab: opts.tab ?? null,
+      archived: Boolean(opts.archived),
+    };
   }
 
-  /** FR-28 — kalendarz wszystkich artystów (tylko ADMIN) */
-  async adminCalendar(user: AuthUser, fromIso: string, toIso: string, artistId?: string) {
-    if (user.role !== Role.ADMIN) {
-      throw new ForbiddenException('Kalendarz studio tylko dla administratora');
+  /**
+   * Kalendarz tygodniowy:
+   * - ADMIN: wszyscy lub filtr artysty (FR-28)
+   * - ARTIST: tylko własne sesje
+   */
+  async studioCalendar(user: AuthUser, fromIso: string, toIso: string, artistId?: string) {
+    if (user.role !== Role.ADMIN && user.role !== Role.ARTIST) {
+      throw new ForbiddenException('Brak dostępu do kalendarza');
     }
+
     const from = new Date(fromIso);
     const to = new Date(toIso);
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || !(to > from)) {
@@ -320,11 +509,17 @@ export class SessionsService {
     }
 
     const where: Prisma.TattooSessionWhereInput = {
+      deletedAt: null,
       startsAt: { lt: to },
       endsAt: { gt: from },
       status: { not: SessionStatus.CANCELLED },
     };
-    if (artistId) where.artistId = artistId;
+
+    if (user.role === Role.ARTIST) {
+      where.artistId = user.id;
+    } else if (artistId) {
+      where.artistId = artistId;
+    }
 
     const rows = await this.prisma.tattooSession.findMany({
       where,
@@ -332,12 +527,20 @@ export class SessionsService {
       include: sessionInclude,
     });
 
+    const resolvedArtistId =
+      user.role === Role.ARTIST ? user.id : artistId ?? null;
+
     return {
       from: from.toISOString(),
       to: to.toISOString(),
-      artistId: artistId ?? null,
+      artistId: resolvedArtistId,
       sessions: await Promise.all(rows.map((r) => this.enrichWithDocuments(user, r))),
     };
+  }
+
+  /** @deprecated alias — FR-28 admin */
+  async adminCalendar(user: AuthUser, fromIso: string, toIso: string, artistId?: string) {
+    return this.studioCalendar(user, fromIso, toIso, artistId);
   }
 
   async getOne(user: AuthUser, id: string) {
@@ -353,6 +556,9 @@ export class SessionsService {
   async cancel(user: AuthUser, id: string) {
     const row = await this.prisma.tattooSession.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Nie znaleziono sesji');
+    if (row.deletedAt) {
+      throw new BadRequestException('Sesja jest w archiwum — przywróć ją albo usuń trwale');
+    }
     this.assertCanChangeOrCancel(user, row, 'anulować');
 
     await this.payments.markExpiredOnCancel(id);
@@ -362,6 +568,11 @@ export class SessionsService {
       data: { status: SessionStatus.CANCELLED },
       include: sessionInclude,
     });
+    await postSubmissionSystemEvents(this.prisma, row.submissionId, user.id, [
+      row.sessionIndex > 1
+        ? `Anulowano sesję ${row.sessionIndex} (${formatSessionWhen(row.startsAt, row.endsAt)}).`
+        : `Anulowano rezerwację (${formatSessionWhen(row.startsAt, row.endsAt)}).`,
+    ]);
     return this.enrichWithDocuments(user, updated);
   }
 
@@ -369,6 +580,9 @@ export class SessionsService {
   async reschedule(user: AuthUser, id: string, dto: RescheduleSessionDto) {
     const row = await this.prisma.tattooSession.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Nie znaleziono sesji');
+    if (row.deletedAt) {
+      throw new BadRequestException('Sesja jest w archiwum — przywróć ją przed zmianą terminu');
+    }
     this.assertCanChangeOrCancel(user, row, 'przełożyć');
 
     const startsAt = new Date(dto.startsAt);
@@ -381,17 +595,37 @@ export class SessionsService {
     }
     if (
       startsAt.getTime() === row.startsAt.getTime() &&
-      endsAt.getTime() === row.endsAt.getTime()
+      endsAt.getTime() === row.endsAt.getTime() &&
+      row.status !== SessionStatus.COMPLETED &&
+      row.status !== SessionStatus.CANCELLED &&
+      row.status !== SessionStatus.NO_SHOW
     ) {
       throw new BadRequestException('Podaj inny termin niż obecny');
     }
 
+    // Admin / przywracanie: zmiana terminu z terminalnego statusu → z powrotem CONFIRMED
+    const reopen =
+      user.role === Role.ADMIN &&
+      (row.status === SessionStatus.COMPLETED ||
+        row.status === SessionStatus.CANCELLED ||
+        row.status === SessionStatus.NO_SHOW);
+
     try {
       const updated = await this.prisma.tattooSession.update({
         where: { id },
-        data: { startsAt, endsAt },
+        data: {
+          startsAt,
+          endsAt,
+          ...(reopen ? { status: SessionStatus.CONFIRMED } : {}),
+        },
         include: sessionInclude,
       });
+      const when = formatSessionWhen(startsAt, endsAt);
+      await postSubmissionSystemEvents(this.prisma, row.submissionId, user.id, [
+        row.sessionIndex > 1
+          ? `Zmieniono termin sesji ${row.sessionIndex}: ${when}.`
+          : `Zmieniono termin rezerwacji: ${when}.`,
+      ]);
       return this.enrichWithDocuments(user, updated);
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -400,6 +634,99 @@ export class SessionsService {
       const msg = String(err);
       if (msg.includes('TattooSession_no_overlap') || msg.includes('23P01')) {
         throw new ConflictException('Termin jest już zajęty (kolizja w grafiku artysty)');
+      }
+      throw err;
+    }
+  }
+
+  /** Admin: przywróć zakończoną / anulowaną sesję do CONFIRMED */
+  async reopen(user: AuthUser, id: string) {
+    if (user.role !== Role.ADMIN) {
+      throw new ForbiddenException('Tylko administrator może przywracać sesje');
+    }
+    const row = await this.prisma.tattooSession.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Nie znaleziono sesji');
+    this.assertCanView(user, row.clientId, row.artistId);
+    if (row.deletedAt) {
+      throw new BadRequestException('Sesja jest w archiwum — użyj przywrócenia z archiwum');
+    }
+    if (
+      row.status !== SessionStatus.COMPLETED &&
+      row.status !== SessionStatus.CANCELLED &&
+      row.status !== SessionStatus.NO_SHOW
+    ) {
+      throw new BadRequestException('Przywrócić można tylko sesję zakończoną, anulowaną lub nieobecną');
+    }
+    const updated = await this.prisma.tattooSession.update({
+      where: { id },
+      data: { status: SessionStatus.CONFIRMED },
+      include: sessionInclude,
+    });
+    return this.enrichWithDocuments(user, updated);
+  }
+
+  /** Admin: aktywna → archiwum; z archiwum → trwałe usunięcie */
+  async remove(user: AuthUser, id: string, mode?: 'archive' | 'hard') {
+    if (user.role !== Role.ADMIN) {
+      throw new ForbiddenException('Tylko administrator może usuwać sesje');
+    }
+    const row = await this.prisma.tattooSession.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Nie znaleziono sesji');
+    this.assertCanView(user, row.clientId, row.artistId);
+
+    const archived = Boolean(row.deletedAt);
+    const resolved: 'archive' | 'hard' =
+      mode === 'archive' || mode === 'hard' ? mode : archived ? 'hard' : 'archive';
+
+    if (resolved === 'archive') {
+      if (archived) {
+        throw new BadRequestException('Sesja jest już w archiwum');
+      }
+      const updated = await this.prisma.tattooSession.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+        include: sessionInclude,
+      });
+      return {
+        message: 'Sesja przeniesiona do archiwum',
+        mode: 'archive' as const,
+        session: await this.enrichWithDocuments(user, updated),
+      };
+    }
+
+    if (!archived) {
+      throw new BadRequestException(
+        'Najpierw przenieś sesję do archiwum, dopiero stamtąd usuń na zawsze',
+      );
+    }
+    await this.prisma.tattooSession.delete({ where: { id } });
+    return { message: 'Sesja trwale usunięta', mode: 'hard' as const, id };
+  }
+
+  /** Admin: przywróć sesję z archiwum */
+  async restoreFromArchive(user: AuthUser, id: string) {
+    if (user.role !== Role.ADMIN) {
+      throw new ForbiddenException('Tylko administrator może przywracać sesje z archiwum');
+    }
+    const row = await this.prisma.tattooSession.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Nie znaleziono sesji');
+    this.assertCanView(user, row.clientId, row.artistId);
+    if (!row.deletedAt) {
+      throw new BadRequestException('Sesja nie jest w archiwum');
+    }
+    try {
+      const updated = await this.prisma.tattooSession.update({
+        where: { id },
+        data: { deletedAt: null },
+        include: sessionInclude,
+      });
+      return this.enrichWithDocuments(user, updated);
+    } catch (err) {
+      const msg = String(err);
+      if (msg.includes('TattooSession_no_overlap') || msg.includes('23P01')) {
+        throw new ConflictException(
+          'Nie można przywrócić — termin koliduje z inną aktywną rezerwacją',
+        );
       }
       throw err;
     }
@@ -422,6 +749,11 @@ export class SessionsService {
       data: { status: SessionStatus.CONFIRMED },
       include: sessionInclude,
     });
+    await postSubmissionSystemEvents(this.prisma, row.submissionId, user.id, [
+      row.sessionIndex > 1
+        ? `Sesja ${row.sessionIndex} potwierdzona ręcznie przez studio.`
+        : 'Rezerwacja potwierdzona ręcznie przez studio.',
+    ]);
     return this.enrichWithDocuments(user, updated);
   }
 
@@ -434,7 +766,8 @@ export class SessionsService {
     if (user.role === Role.ARTIST && row.artistId !== user.id) {
       throw new ForbiddenException('Brak dostępu');
     }
-    if (row.status !== SessionStatus.CONFIRMED) {
+    const flags = this.policyFlags(user, row);
+    if (!flags.canComplete) {
       throw new BadRequestException('Można zakończyć tylko potwierdzoną sesję');
     }
     const updated = await this.prisma.tattooSession.update({
@@ -442,6 +775,11 @@ export class SessionsService {
       data: { status: SessionStatus.COMPLETED },
       include: sessionInclude,
     });
+    await postSubmissionSystemEvents(this.prisma, row.submissionId, user.id, [
+      row.sessionIndex > 1
+        ? `Sesja ${row.sessionIndex} oznaczona jako zakończona.`
+        : 'Sesja oznaczona jako zakończona.',
+    ]);
     return this.enrichWithDocuments(user, updated);
   }
 
@@ -450,6 +788,7 @@ export class SessionsService {
       where: { id: submissionId, deletedAt: null },
       include: {
         sessions: {
+          where: { deletedAt: null },
           orderBy: { sessionIndex: 'asc' },
           include: sessionInclude,
         },
@@ -468,9 +807,26 @@ export class SessionsService {
       throw new ForbiddenException('Brak dostępu');
     }
 
+    if (await this.payments.hasPaidDepositForSubmission(submission.id)) {
+      await this.payments.reconcilePaidProjectDeposit(submission.id);
+      submission.sessions = await this.prisma.tattooSession.findMany({
+        where: { submissionId: submission.id, deletedAt: null },
+        orderBy: { sessionIndex: 'asc' },
+        include: sessionInclude,
+      });
+    }
+
     const planned = submission.sessionCount ?? 1;
     const active = submission.sessions.filter((s) => s.status !== SessionStatus.CANCELLED);
     const completed = active.filter((s) => s.status === SessionStatus.COMPLETED).length;
+    const used = new Set(active.map((s) => s.sessionIndex));
+    let nextSessionIndex: number | null = null;
+    for (let i = 1; i <= planned; i += 1) {
+      if (!used.has(i)) {
+        nextSessionIndex = i;
+        break;
+      }
+    }
 
     return {
       submissionId,
@@ -478,27 +834,46 @@ export class SessionsService {
       bookedSessions: active.length,
       completedSessions: completed,
       remainingSessions: Math.max(0, planned - active.length),
+      nextSessionIndex,
       canBookMore: active.length < planned && submission.status === SubmissionStatus.ACCEPTED,
-      sessions: await Promise.all(
-        submission.sessions.map((s) => this.enrichWithDocuments(user, s)),
-      ),
+      // Anulowane nie wiszą na liście — slot wraca do „do umówienia”
+      sessions: await Promise.all(active.map((s) => this.enrichWithDocuments(user, s))),
     };
   }
 
   private async nextSessionIndex(submissionId: string, sessionCount: number | null) {
     const planned = sessionCount && sessionCount > 0 ? sessionCount : 1;
-    const existing = await this.prisma.tattooSession.count({
+    const active = await this.prisma.tattooSession.findMany({
       where: {
         submissionId,
+        deletedAt: null,
         status: { not: SessionStatus.CANCELLED },
       },
+      select: { sessionIndex: true },
+      orderBy: { sessionIndex: 'asc' },
     });
-    if (existing >= planned) {
+    if (active.length >= planned) {
       throw new BadRequestException(
         `Wszystkie zaplanowane sesje (${planned}) są już zarezerwowane`,
       );
     }
-    return existing + 1;
+    // Najniższy wolny numer 1..planned (po anulowaniu sesji 1 wraca slot „1”)
+    const used = new Set(active.map((s) => s.sessionIndex));
+    for (let i = 1; i <= planned; i += 1) {
+      if (!used.has(i)) return i;
+    }
+    return active.length + 1;
+  }
+
+  private async hasSiblingSessions(submissionId: string, excludeId: string) {
+    const count = await this.prisma.tattooSession.count({
+      where: {
+        submissionId,
+        deletedAt: null,
+        id: { not: excludeId },
+      },
+    });
+    return count > 0;
   }
 
   private assertCanView(user: AuthUser, clientId: string, artistId: string) {

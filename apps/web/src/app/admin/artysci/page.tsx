@@ -157,7 +157,7 @@ export default function AdminArtistsPage() {
         title="Artyści"
         description="Twórz konta, ustawiaj style i stawki, włączaj lub wyłączaj widoczność w formularzu."
         backHref="/admin"
-        backLabel="← Panel admina"
+        backLabel="← Administracja"
       />
       <div className="page-wide !pt-10">
         {error ? (
@@ -171,11 +171,11 @@ export default function AdminArtistsPage() {
           </p>
         ) : null}
 
-        <section>
+        <section className="section-card max-w-3xl">
           <h2 className="section-title">Nowy artysta</h2>
-          <form onSubmit={(e) => void onCreate(e)} className="mt-4 grid max-w-2xl gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 text-sm sm:col-span-2">
-              <span className="font-medium">E-mail</span>
+          <form onSubmit={(e) => void onCreate(e)} className="mt-5 grid gap-3 sm:grid-cols-2">
+            <label className="field sm:col-span-2">
+              <span className="field-label">E-mail</span>
               <input
                 required
                 type="email"
@@ -184,8 +184,8 @@ export default function AdminArtistsPage() {
                 className="field-input"
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">Imię</span>
+            <label className="field">
+              <span className="field-label">Imię</span>
               <input
                 required
                 value={firstName}
@@ -193,8 +193,8 @@ export default function AdminArtistsPage() {
                 className="field-input"
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">Nazwisko</span>
+            <label className="field">
+              <span className="field-label">Nazwisko</span>
               <input
                 required
                 value={lastName}
@@ -202,8 +202,8 @@ export default function AdminArtistsPage() {
                 className="field-input"
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm sm:col-span-2">
-              <span className="font-medium">Nazwa wyświetlana</span>
+            <label className="field sm:col-span-2">
+              <span className="field-label">Nazwa wyświetlana</span>
               <input
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
@@ -211,8 +211,8 @@ export default function AdminArtistsPage() {
                 className="field-input"
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm sm:col-span-2">
-              <span className="font-medium">Style (po przecinku)</span>
+            <label className="field sm:col-span-2">
+              <span className="field-label">Style (po przecinku)</span>
               <input
                 value={styles}
                 onChange={(e) => setStyles(e.target.value)}
@@ -220,8 +220,8 @@ export default function AdminArtistsPage() {
                 className="field-input"
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">Stawka godz. (zł)</span>
+            <label className="field">
+              <span className="field-label">Stawka godz. (zł)</span>
               <input
                 type="number"
                 min={0}
@@ -230,18 +230,18 @@ export default function AdminArtistsPage() {
                 className="field-input"
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="font-medium">Hasło (opcjonalne)</span>
+            <label className="field">
+              <span className="field-label">Hasło (opcjonalne)</span>
               <input
                 type="text"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Wygenerowane + e-mail"
+                placeholder="Wygenerujemy i wyślemy e-mail"
                 className="field-input"
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm sm:col-span-2">
-              <span className="font-medium">Bio</span>
+            <label className="field sm:col-span-2">
+              <span className="field-label">Bio</span>
               <textarea
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
@@ -257,30 +257,34 @@ export default function AdminArtistsPage() {
 
         <section className="mt-12">
           <h2 className="section-title">Lista ({items.length})</h2>
-          <ul className="mt-4">
+          <ul className="mt-4 flex flex-col gap-3">
             {items.map((a) => (
-              <li key={a.id} className="border-b border-paper-line py-5 first:border-t">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="font-display text-xl text-ink">
+              <li key={a.id} className="list-row">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="font-display text-xl tracking-tight text-ink">
                       {a.artistProfile?.displayName ||
                         [a.firstName, a.lastName].filter(Boolean).join(' ') ||
                         a.email}
                     </p>
                     <p className="mt-1 text-xs text-ink-faint">{a.email}</p>
-                    <p className="mt-1 text-xs text-ink-muted">
-                      {(a.artistProfile?.styles ?? []).join(', ') || 'brak stylów'}
+                    <p className="mt-1 text-sm text-ink-muted">
+                      {(a.artistProfile?.styles ?? []).join(', ') || 'Brak stylów'}
                       {a.artistProfile?.hourlyRatePln != null
                         ? ` · ${a.artistProfile.hourlyRatePln} zł/h`
                         : ''}
                     </p>
-                    <span className="status-pill mt-2 inline-flex">
+                    <span
+                      className={`status-pill mt-3 inline-flex ${
+                        a.artistProfile?.active ? 'status-pill-strong' : ''
+                      }`}
+                    >
                       {a.artistProfile?.active ? 'Aktywny' : 'Nieaktywny'}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-end gap-2">
-                    <label className="flex flex-col gap-1 text-xs">
-                      <span>Stawka zł/h</span>
+                    <label className="field">
+                      <span className="field-label">Stawka zł/h</span>
                       <input
                         type="number"
                         min={0}
@@ -291,14 +295,17 @@ export default function AdminArtistsPage() {
                     </label>
                     <button
                       type="button"
-                      className="btn-text text-xs"
+                      className="btn-ghost btn-sm"
                       onClick={() =>
                         void toggleActive(a.id, Boolean(a.artistProfile?.active))
                       }
                     >
                       {a.artistProfile?.active ? 'Dezaktywuj' : 'Aktywuj'}
                     </button>
-                    <Link href={`/grafik`} className="btn-text text-xs no-underline">
+                    <Link
+                      href={`/grafik?artistId=${encodeURIComponent(a.id)}`}
+                      className="btn-primary btn-sm no-underline"
+                    >
                       Grafik
                     </Link>
                   </div>

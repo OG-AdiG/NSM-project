@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
 import { FormEvent, ReactNode, useState } from 'react';
 
@@ -11,6 +12,27 @@ type Props = {
   children: ReactNode;
   footer?: ReactNode;
 };
+
+export function AuthShell({ children }: { children: ReactNode }) {
+  return (
+    <main className="auth-shell">
+      <div className="auth-shell-bg" aria-hidden>
+        <Image
+          src="/hero-home.jpg"
+          alt=""
+          fill
+          priority
+          sizes="100vw"
+          className="object-cover object-[center_35%]"
+        />
+        <div className="auth-shell-veil absolute inset-0" />
+      </div>
+      <div className="auth-panel">
+        <div className="auth-card">{children}</div>
+      </div>
+    </main>
+  );
+}
 
 export function AuthForm({ title, subtitle, submitLabel, onSubmit, children, footer }: Props) {
   const [error, setError] = useState<string | null>(null);
@@ -30,16 +52,17 @@ export function AuthForm({ title, subtitle, submitLabel, onSubmit, children, foo
   }
 
   return (
-    <main className="page-narrow flex min-h-[calc(100vh-3.5rem)] flex-col justify-center gap-6">
+    <AuthShell>
       <div>
         <Link href="/" className="back-link">
           ← Wróć
         </Link>
-        <h1 className="display mt-4">{title}</h1>
-        {subtitle ? <p className="lede mt-2">{subtitle}</p> : null}
+        <p className="eyebrow mt-5">NSM Ink</p>
+        <h1 className="font-display mt-2 text-3xl tracking-tight text-ink sm:text-4xl">{title}</h1>
+        {subtitle ? <p className="mt-2 text-sm leading-relaxed text-ink-muted">{subtitle}</p> : null}
       </div>
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
         {children}
         {error ? (
           <p className="alert" role="alert">
@@ -51,8 +74,30 @@ export function AuthForm({ title, subtitle, submitLabel, onSubmit, children, foo
         </button>
       </form>
 
-      {footer ? <div className="text-sm text-ink-muted">{footer}</div> : null}
-    </main>
+      {footer ? <div className="mt-5 text-sm text-ink-muted">{footer}</div> : null}
+    </AuthShell>
+  );
+}
+
+export function AuthMessage({
+  title,
+  children,
+  action,
+}: {
+  title: string;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <AuthShell>
+      <Link href="/" className="back-link">
+        ← Wróć
+      </Link>
+      <p className="eyebrow mt-5">NSM Ink</p>
+      <h1 className="font-display mt-2 text-3xl tracking-tight text-ink sm:text-4xl">{title}</h1>
+      <div className="mt-3 text-sm leading-relaxed text-ink-muted">{children}</div>
+      {action ? <div className="mt-6 flex flex-wrap gap-3">{action}</div> : null}
+    </AuthShell>
   );
 }
 

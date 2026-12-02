@@ -3,13 +3,13 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  SESSION_STATUS_LABELS,
-  SESSION_TYPE_LABELS,
-  SessionStatus,
-  SessionType,
-} from '@nsm/shared';
 import { PageHero } from '@/components/page-hero';
+import {
+  StudioWeekCalendar,
+  addDays,
+  startOfWeek,
+  type CalSession,
+} from '@/components/studio-week-calendar';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getAccessToken, getStoredUser } from '@/lib/auth-storage';
 
@@ -18,41 +18,6 @@ type ArtistOpt = {
   email: string;
   artistProfile: { displayName: string; active: boolean } | null;
 };
-
-type CalSession = {
-  id: string;
-  artistId: string;
-  startsAt: string;
-  endsAt: string;
-  status: SessionStatus;
-  type: SessionType;
-  sessionIndex: number;
-  artist?: {
-    artistProfile?: { displayName: string } | null;
-    firstName: string | null;
-    lastName: string | null;
-  };
-  client?: { firstName: string | null; lastName: string | null; email: string };
-  submission?: { id: string; style: string; bodyPart: string } | null;
-};
-
-function startOfWeek(d: Date) {
-  const x = new Date(d);
-  const day = (x.getDay() + 6) % 7; // mon=0
-  x.setDate(x.getDate() - day);
-  x.setHours(0, 0, 0, 0);
-  return x;
-}
-
-function addDays(d: Date, n: number) {
-  const x = new Date(d);
-  x.setDate(x.getDate() + n);
-  return x;
-}
-
-function toInputDate(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 export default function AdminCalendarPage() {
   const router = useRouter();
@@ -69,11 +34,6 @@ export default function AdminCalendarPage() {
     const to = addDays(weekStart, 7);
     return { from: from.toISOString(), to: to.toISOString() };
   }, [weekStart]);
-
-  const days = useMemo(
-    () => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)),
-    [weekStart],
-  );
 
   const load = useCallback(async () => {
     const token = getAccessToken();
@@ -129,127 +89,60 @@ export default function AdminCalendarPage() {
       <PageHero
         eyebrow="Admin"
         title="Kalendarz studia"
-        description="Podgląd sesji wszystkich artystów — filtruj po osobie i przeglądaj tydzień."
+        description="Tydzień pracy całego studia — filtruj artystę i skacz między tygodniami."
         backHref="/admin"
-        backLabel="← Panel admina"
+        backLabel="← Administracja"
+        actions={
+          <Link href="/grafik" className="btn-ghost-on-dark no-underline">
+            Grafik artystów
+          </Link>
+        }
       />
+
       <div className="page-wide !pt-10">
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Artysta</span>
-            <select
-              value={artistId}
-              onChange={(e) => setArtistId(e.target.value)}
-              className="field-input min-w-[12rem]"
-            >
-              <option value="">Wszyscy</option>
-              {artists.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.artistProfile?.displayName || a.email}
-                  {a.artistProfile && !a.artistProfile.active ? ' (nieaktywny)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Tydzień od</span>
-            <input
-              type="date"
-              value={toInputDate(weekStart)}
-              onChange={(e) => setWeekStart(startOfWeek(new Date(`${e.target.value}T12:00:00`)))}
-              className="field-input"
-            />
-          </label>
-          <button
-            type="button"
-            className="btn-text text-xs"
-            onClick={() => setWeekStart(addDays(weekStart, -7))}
-          >
-            ← Poprzedni
-          </button>
-          <button
-            type="button"
-            className="btn-text text-xs"
-            onClick={() => setWeekStart(startOfWeek(new Date()))}
-          >
-            Dziś
-          </button>
-          <button
-            type="button"
-            className="btn-text text-xs"
-            onClick={() => setWeekStart(addDays(weekStart, 7))}
-          >
-            Następny →
-          </button>
-        </div>
-
-        {error ? (
-          <p className="alert mt-4" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {loading ? <p className="mt-4 text-sm text-ink-faint">Ładowanie…</p> : null}
-
-        <div className="mt-6 grid gap-4 lg:grid-cols-7">
-          {days.map((day) => {
-            const dayStart = new Date(day);
-            dayStart.setHours(0, 0, 0, 0);
-            const dayEnd = addDays(dayStart, 1);
-            const daySessions = sessions.filter((s) => {
-              const t = new Date(s.startsAt).getTime();
-              return t >= dayStart.getTime() && t < dayEnd.getTime();
-            });
-            return (
-              <div key={day.toISOString()} className="border border-paper-line px-3 py-3">
-                <p className="text-xs font-medium uppercase tracking-wide text-ink-faint">
-                  {day.toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'short' })}
-                </p>
-                <ul className="mt-2 space-y-2">
-                  {daySessions.length === 0 ? (
-                    <li className="text-xs text-ink-faint">—</li>
-                  ) : (
-                    daySessions.map((s) => {
-                      const artistName =
-                        s.artist?.artistProfile?.displayName ||
-                        [s.artist?.firstName, s.artist?.lastName].filter(Boolean).join(' ') ||
-                        '—';
-                      const clientName =
-                        [s.client?.firstName, s.client?.lastName].filter(Boolean).join(' ') ||
-                        s.client?.email ||
-                        '—';
-                      return (
-                        <li key={s.id} className="border-t border-paper-line pt-2 text-xs">
-                          <p className="font-medium text-ink">
-                            {new Date(s.startsAt).toLocaleTimeString('pl-PL', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}{' '}
-                            · {SESSION_TYPE_LABELS[s.type]}
-                          </p>
-                          <p className="text-ink-muted">{artistName}</p>
-                          <p className="text-ink-faint">{clientName}</p>
-                          <p className="mt-0.5">{SESSION_STATUS_LABELS[s.status]}</p>
-                          {s.submission ? (
-                            <Link
-                              href={`/zgloszenia/${s.submission.id}`}
-                              className="link mt-1 inline-block"
-                            >
-                              Zgłoszenie
-                            </Link>
-                          ) : null}
-                        </li>
-                      );
-                    })
-                  )}
-                </ul>
+        <StudioWeekCalendar
+          weekStart={weekStart}
+          onWeekStartChange={setWeekStart}
+          sessions={sessions}
+          loading={loading}
+          error={error}
+          showArtist={!artistId}
+          emptyAction={() => {
+            setArtistId('');
+            setWeekStart(startOfWeek(new Date()));
+          }}
+          toolbar={
+            <div>
+              <p className="mb-2 text-xs font-medium uppercase tracking-[0.12em] text-ink-faint">
+                Artysta
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={`chip ${artistId === '' ? 'chip-active' : ''}`}
+                  onClick={() => setArtistId('')}
+                >
+                  Wszyscy
+                </button>
+                {artists.map((a) => {
+                  const label = a.artistProfile?.displayName || a.email;
+                  const inactive = a.artistProfile && !a.artistProfile.active;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className={`chip ${artistId === a.id ? 'chip-active' : ''}`}
+                      onClick={() => setArtistId(a.id)}
+                    >
+                      {label}
+                      {inactive ? ' · off' : ''}
+                    </button>
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
-
-        <p className="mt-4 text-xs text-ink-faint">
-          Widocznych sesji w tygodniu: {sessions.length} (bez anulowanych)
-        </p>
+            </div>
+          }
+        />
       </div>
     </main>
   );

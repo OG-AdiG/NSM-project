@@ -15,6 +15,7 @@ import {
 } from '@prisma/client';
 import Stripe from 'stripe';
 import { AuthUser } from '../auth/types';
+import { postSubmissionSystemEvents } from '../common/submission-system-events';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { estimateDepositPln } from './deposit-amount';
@@ -60,6 +61,99 @@ export class PaymentsService {
     return new Date(from.getTime() + this.holdMinutes * 60 * 1000);
   }
 
+  /**
+   * Czy projekt (zgłoszenie) ma już opłacony zadatek.
+   * Liczy się też PAID na anulowanej sesji — zadatek jest jednorazowy na projekt.
+   */
+  async hasPaidDepositForSubmission(submissionId: string | null | undefined) {
+    if (!submissionId) return false;
+    const paid = await this.prisma.depositPayment.findFirst({
+      where: {
+        status: DepositPaymentStatus.PAID,
+        session: { submissionId },
+      },
+      select: { id: true },
+    });
+    return Boolean(paid);
+  }
+
+  /** Aktywny (jeszcze ważny) PENDING zadatek w ramach projektu */
+  async findActivePendingForSubmission(submissionId: string | null | undefined) {
+    if (!submissionId) return null;
+    if (await this.hasPaidDepositForSubmission(submissionId)) return null;
+    return this.prisma.depositPayment.findFirst({
+      where: {
+        status: DepositPaymentStatus.PENDING,
+        expiresAt: { gt: new Date() },
+        session: {
+          submissionId,
+          status: SessionStatus.AWAITING_DEPOSIT,
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  /**
+   * Po opłaconym zadatku projektu: potwierdź wiszące sesje i wygas zbędne PENDING
+   * (np. po anulowaniu sesji, na której wisiał rekord PAID).
+   */
+  async reconcilePaidProjectDeposit(submissionId: string) {
+    if (!(await this.hasPaidDepositForSubmission(submissionId))) return false;
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.tattooSession.updateMany({
+        where: {
+          submissionId,
+          status: SessionStatus.AWAITING_DEPOSIT,
+          deletedAt: null,
+        },
+        data: { status: SessionStatus.CONFIRMED },
+      });
+      await tx.depositPayment.updateMany({
+        where: {
+          status: DepositPaymentStatus.PENDING,
+          session: { submissionId },
+        },
+        data: { status: DepositPaymentStatus.EXPIRED },
+      });
+    });
+    return true;
+  }
+
+  /**
+   * Jednorazowy zadatek na projekt (zgłoszenie):
+   * - jeśli już PAID → sesja od razu CONFIRMED
+   * - jeśli jest aktywny PENDING → sesja czeka bez drugiej płatności
+   * - w przeciwnym razie tworzy jeden PENDING
+   */
+  async applyDepositPolicyForNewSession(params: {
+    sessionId: string;
+    submissionId: string | null;
+    finalPricePln: number | null | undefined;
+  }): Promise<{ status: SessionStatus; createdDeposit: boolean }> {
+    const { sessionId, submissionId, finalPricePln } = params;
+
+    if (submissionId && (await this.hasPaidDepositForSubmission(submissionId))) {
+      await this.reconcilePaidProjectDeposit(submissionId);
+      await this.prisma.tattooSession.update({
+        where: { id: sessionId },
+        data: { status: SessionStatus.CONFIRMED },
+      });
+      return { status: SessionStatus.CONFIRMED, createdDeposit: false };
+    }
+
+    if (submissionId) {
+      const existingPending = await this.findActivePendingForSubmission(submissionId);
+      if (existingPending) {
+        return { status: SessionStatus.AWAITING_DEPOSIT, createdDeposit: false };
+      }
+    }
+
+    await this.createPendingForSession(sessionId, finalPricePln);
+    return { status: SessionStatus.AWAITING_DEPOSIT, createdDeposit: true };
+  }
+
   /** Tworzy rekord PENDING zaraz po rezerwacji terminu */
   async createPendingForSession(
     sessionId: string,
@@ -97,11 +191,22 @@ export class PaymentsService {
     if (user.role !== Role.CLIENT && user.role !== Role.ADMIN) {
       throw new ForbiddenException('Zadatek opłaca klient');
     }
+    if (
+      session.submissionId &&
+      (await this.hasPaidDepositForSubmission(session.submissionId))
+    ) {
+      await this.reconcilePaidProjectDeposit(session.submissionId);
+      throw new BadRequestException('Zadatek tego projektu jest już opłacony');
+    }
     if (session.status !== SessionStatus.AWAITING_DEPOSIT) {
       throw new BadRequestException('Ta sesja nie oczekuje na zadatek');
     }
 
     let payment = session.deposits.find((d) => d.status === DepositPaymentStatus.PENDING);
+    if (!payment && session.submissionId) {
+      payment =
+        (await this.findActivePendingForSubmission(session.submissionId)) ?? undefined;
+    }
     if (!payment) {
       payment = await this.createPendingForSession(
         session.id,
@@ -162,11 +267,13 @@ export class PaymentsService {
       metadata: {
         tattooSessionId: session.id,
         depositPaymentId: payment.id,
+        ...(session.submissionId ? { submissionId: session.submissionId } : {}),
       },
       payment_intent_data: {
         metadata: {
           tattooSessionId: session.id,
           depositPaymentId: payment.id,
+          ...(session.submissionId ? { submissionId: session.submissionId } : {}),
         },
       },
     });
@@ -223,7 +330,10 @@ export class PaymentsService {
       return;
     }
 
-    const payment = await this.prisma.depositPayment.findUnique({ where: { id: depositId } });
+    const payment = await this.prisma.depositPayment.findUnique({
+      where: { id: depositId },
+      include: { session: { select: { submissionId: true } } },
+    });
     if (!payment) return;
     if (payment.status === DepositPaymentStatus.PAID) return;
 
@@ -231,6 +341,9 @@ export class PaymentsService {
       typeof checkout.payment_intent === 'string'
         ? checkout.payment_intent
         : checkout.payment_intent?.id ?? null;
+
+    const submissionId =
+      checkout.metadata?.submissionId || payment.session.submissionId || null;
 
     await this.prisma.$transaction(async (tx) => {
       await tx.depositPayment.update({
@@ -246,18 +359,34 @@ export class PaymentsService {
         where: { id: sessionId },
         data: { status: SessionStatus.CONFIRMED },
       });
+      // Jednorazowy zadatek projektu → potwierdź wszystkie oczekujące sesje zgłoszenia
+      if (submissionId) {
+        await tx.tattooSession.updateMany({
+          where: {
+            submissionId,
+            status: SessionStatus.AWAITING_DEPOSIT,
+            id: { not: sessionId },
+          },
+          data: { status: SessionStatus.CONFIRMED },
+        });
+      }
     });
 
     const session = await this.prisma.tattooSession.findUnique({
       where: { id: sessionId },
-      include: { client: { select: { email: true } } },
+      include: { client: { select: { id: true, email: true } } },
     });
+    if (session && submissionId) {
+      await postSubmissionSystemEvents(this.prisma, submissionId, session.clientId, [
+        'Zadatek projektu opłacony — sesje są potwierdzone.',
+      ]);
+    }
     if (session?.client.email) {
       try {
         await this.mail.send(
           session.client.email,
           'Zadatek opłacony – NSM Studio',
-          `<p>Dziękujemy. Zadatek został przyjęty — rezerwacja jest potwierdzona.</p>
+          `<p>Dziękujemy. Jednorazowy zadatek projektu został przyjęty — rezerwacje są potwierdzone.</p>
            <p><a href="${this.webUrl}/rezerwacje">Zobacz rezerwacje</a></p>`,
         );
       } catch {
@@ -277,9 +406,32 @@ export class PaymentsService {
   private async expirePayment(paymentId: string, stripeCheckoutSessionId: string | null) {
     const payment = await this.prisma.depositPayment.findUnique({
       where: { id: paymentId },
-      include: { session: { include: { client: { select: { email: true } } } } },
+      include: {
+        session: {
+          include: { client: { select: { email: true } } },
+        },
+      },
     });
     if (!payment || payment.status !== DepositPaymentStatus.PENDING) return;
+
+    const submissionId = payment.session.submissionId;
+
+    // Projekt już opłacony (np. PAID na innej / anulowanej sesji) — nie kasuj terminów
+    if (submissionId && (await this.hasPaidDepositForSubmission(submissionId))) {
+      await this.prisma.depositPayment.update({
+        where: { id: paymentId },
+        data: { status: DepositPaymentStatus.EXPIRED },
+      });
+      await this.reconcilePaidProjectDeposit(submissionId);
+      if (stripeCheckoutSessionId && this.stripe) {
+        try {
+          await this.stripe.checkout.sessions.expire(stripeCheckoutSessionId);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.depositPayment.update({
@@ -292,6 +444,18 @@ export class PaymentsService {
           data: { status: SessionStatus.CANCELLED },
         });
       }
+      // Zwolnij też pozostałe sesje projektu czekające na ten sam zadatek
+      if (submissionId) {
+        await tx.tattooSession.updateMany({
+          where: {
+            submissionId,
+            status: SessionStatus.AWAITING_DEPOSIT,
+            id: { not: payment.sessionId },
+            deposits: { none: { status: DepositPaymentStatus.PAID } },
+          },
+          data: { status: SessionStatus.CANCELLED },
+        });
+      }
     });
 
     if (stripeCheckoutSessionId && this.stripe) {
@@ -300,6 +464,13 @@ export class PaymentsService {
       } catch {
         // sesja mogła już wygasnąć w Stripe
       }
+    }
+
+    if (submissionId) {
+      await postSubmissionSystemEvents(this.prisma, submissionId, payment.session.clientId, [
+        'Brak zadatku w terminie — rezerwacja anulowana, slot zwolniony.',
+        'Możesz umówić nowy termin w Rezerwacjach.',
+      ]);
     }
 
     if (payment.session.client.email) {

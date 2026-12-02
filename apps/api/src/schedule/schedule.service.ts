@@ -142,6 +142,7 @@ export class ScheduleService {
       this.prisma.tattooSession.findMany({
         where: {
           artistId,
+          deletedAt: null,
           status: { in: ACTIVE_SESSION },
           startsAt: { lt: to },
           endsAt: { gt: from },

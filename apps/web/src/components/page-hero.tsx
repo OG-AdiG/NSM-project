@@ -22,7 +22,7 @@ export function PageHero({
   return (
     <section className="page-hero relative isolate overflow-hidden text-white">
       <Image
-        src="/hero-studio.jpg"
+        src="/hero-home.jpg"
         alt=""
         fill
         priority
@@ -31,25 +31,29 @@ export function PageHero({
       />
       <div className="page-hero-veil absolute inset-0" aria-hidden />
 
-      <div className="relative mx-auto flex min-h-[min(52vh,28rem)] max-w-5xl flex-col justify-end px-5 pb-10 pt-16 sm:min-h-[22rem] sm:px-8 sm:pb-12">
+      <div className="relative mx-auto flex min-h-[min(48vh,24rem)] max-w-5xl flex-col justify-end px-4 pb-8 pt-14 sm:min-h-[22rem] sm:px-8 sm:pb-12 sm:pt-16">
         {backHref ? (
           <Link
             href={backHref}
-            className="hero-enter mb-5 self-start text-sm font-medium text-white/75 no-underline transition hover:text-white"
+            className="hero-enter mb-4 self-start text-sm font-medium text-white no-underline drop-shadow transition hover:text-white/90 sm:mb-5"
           >
             {backLabel}
           </Link>
         ) : null}
-        <p className="hero-enter text-[11px] font-medium uppercase tracking-[0.14em] text-white/70">
+        <p className="hero-enter hero-eyebrow">
           {eyebrow}
         </p>
-        <h1 className="font-display hero-enter mt-3 text-[clamp(2.75rem,8vw,4.75rem)] leading-[0.92] tracking-tight text-white">
+        <h1 className="font-display hero-enter mt-2 text-[clamp(2.15rem,9vw,4.75rem)] leading-[0.94] tracking-tight text-white sm:mt-3">
           {title}
         </h1>
-        <p className="hero-enter mt-4 max-w-lg text-base leading-relaxed text-white/85 sm:text-[1.05rem]">
+        <p className="hero-enter mt-3 max-w-lg text-[0.95rem] leading-relaxed text-white sm:mt-4 sm:text-[1.05rem]">
           {description}
         </p>
-        {actions ? <div className="hero-enter mt-7 flex flex-wrap gap-3">{actions}</div> : null}
+        {actions ? (
+          <div className="hero-enter hero-actions mt-5 flex w-full flex-col gap-2 sm:mt-7 sm:w-auto sm:flex-row sm:flex-wrap sm:gap-3">
+            {actions}
+          </div>
+        ) : null}
       </div>
     </section>
   );

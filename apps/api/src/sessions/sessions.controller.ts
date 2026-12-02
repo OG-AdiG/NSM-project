@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -25,10 +35,39 @@ export class SessionsController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Lista sesji' })
+  @ApiOperation({ summary: 'Lista sesji (najnowsze pierwsze, paginacja)' })
   @ApiQuery({ name: 'submissionId', required: false })
-  list(@CurrentUser() user: AuthUser, @Query('submissionId') submissionId?: string) {
-    return this.sessions.list(user, submissionId);
+  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'pageSize', required: false })
+  @ApiQuery({ name: 'archived', required: false, description: 'Archiwum soft-delete (tylko ADMIN)' })
+  list(
+    @CurrentUser() user: AuthUser,
+    @Query('submissionId') submissionId?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('archived') archived?: string,
+  ) {
+    return this.sessions.list(user, {
+      submissionId,
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+      archived: archived === '1' || archived === 'true',
+    });
+  }
+
+  @Get('calendar')
+  @Roles(Role.ARTIST, Role.ADMIN)
+  @ApiOperation({ summary: 'Kalendarz tygodniowy (artysta: własne; admin: studio)' })
+  @ApiQuery({ name: 'from', required: true })
+  @ApiQuery({ name: 'to', required: true })
+  @ApiQuery({ name: 'artistId', required: false, description: 'Tylko ADMIN' })
+  calendar(
+    @CurrentUser() user: AuthUser,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('artistId') artistId?: string,
+  ) {
+    return this.sessions.studioCalendar(user, from, to, artistId);
   }
 
   @Get('project/:submissionId')
@@ -47,7 +86,7 @@ export class SessionsController {
   @ApiOperation({
     summary: 'Anulowanie sesji (FR-17)',
     description:
-      'Klient: w oknie SESSION_CHANGE_MIN_HOURS przed startem (albo przy AWAITING_DEPOSIT). Artysta/admin: zawsze.',
+      'Klient: w oknie SESSION_CHANGE_MIN_HOURS. Artysta: aktywne własne. Admin: także zakończone.',
   })
   cancel(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.sessions.cancel(user, id);
@@ -57,7 +96,8 @@ export class SessionsController {
   @Roles(Role.CLIENT, Role.ARTIST, Role.ADMIN)
   @ApiOperation({
     summary: 'Zmiana terminu sesji (FR-17)',
-    description: 'Aktualizuje startsAt/endsAt tego samego rekordu; te same reguły okna co anulowanie.',
+    description:
+      'Aktualizuje startsAt/endsAt. Admin może też przełożyć sesję zakończoną/anulowaną (przywraca CONFIRMED).',
   })
   reschedule(
     @CurrentUser() user: AuthUser,
@@ -82,5 +122,41 @@ export class SessionsController {
   @ApiOperation({ summary: 'Oznaczenie sesji jako zakończonej' })
   complete(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.sessions.complete(user, id);
+  }
+
+  @Patch(':id/reopen')
+  @Roles(Role.ADMIN)
+  @ApiOperation({
+    summary: 'Przywróć sesję zakończoną/anulowaną do CONFIRMED (tylko ADMIN)',
+  })
+  reopen(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.sessions.reopen(user, id);
+  }
+
+  @Post(':id/restore')
+  @Roles(Role.ADMIN)
+  @ApiOperation({ summary: 'Przywróć sesję z archiwum soft-delete (tylko ADMIN)' })
+  restoreFromArchive(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.sessions.restoreFromArchive(user, id);
+  }
+
+  @Delete(':id')
+  @Roles(Role.ADMIN)
+  @ApiOperation({
+    summary: 'Usunięcie sesji: aktywna → archiwum; z archiwum → na zawsze',
+  })
+  @ApiQuery({
+    name: 'mode',
+    required: false,
+    enum: ['archive', 'hard'],
+    description: 'archive = soft-delete; hard = trwałe (tylko z archiwum)',
+  })
+  remove(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Query('mode') mode?: string,
+  ) {
+    const resolved = mode === 'archive' || mode === 'hard' ? mode : undefined;
+    return this.sessions.remove(user, id, resolved);
   }
 }

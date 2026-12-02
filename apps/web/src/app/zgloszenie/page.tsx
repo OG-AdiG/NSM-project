@@ -15,6 +15,7 @@ import {
   SIZE_OPTIONS,
   STYLE_OPTIONS,
 } from '@nsm/shared';
+import { PageHero } from '@/components/page-hero';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getAccessToken } from '@/lib/auth-storage';
 
@@ -193,261 +194,277 @@ export default function NewSubmissionPage() {
   }
 
   return (
-    <main className="page">
-      <div>
-        <Link href="/zgloszenia" className="text-sm back-link">
-          ← Moje zgłoszenia
-        </Link>
-        <p className="eyebrow mt-6">Formularz</p>
-        <h1 className="display mt-2 !text-3xl">Nowe zgłoszenie</h1>
-        <p className="lede mt-2">
-          Opisz pomysł, wybierz preferowaną datę i ewentualnie godzinę.
-        </p>
-      </div>
+    <main>
+      <PageHero
+        eyebrow="Formularz"
+        title="Nowe zgłoszenie"
+        description="Opisz pomysł, dołącz referencje i wybierz preferowany termin — studio wróci z wyceną."
+        backHref="/zgloszenia"
+        backLabel="← Zgłoszenia"
+      />
 
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">Opis projektu</span>
-          <textarea
-            required
-            minLength={10}
-            rows={5}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Opisz motyw, nastrój, elementy, których chcesz uniknąć…"
-            className="field-input "
-          />
-        </label>
+      <div className="page-wide !pt-10">
+        <form onSubmit={onSubmit} className="mx-auto flex max-w-2xl flex-col gap-5">
+          <section className="section-card flex flex-col gap-4">
+            <div>
+              <h2 className="section-title">Projekt</h2>
+              <p className="mt-1 text-sm text-ink-muted">Motyw, miejsce i styl tatuażu.</p>
+            </div>
 
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">Miejsce na ciele</span>
-          <input
-            required
-            list="body-parts"
-            value={bodyPart}
-            onChange={(e) => setBodyPart(e.target.value)}
-            placeholder="np. przedramię"
-            className="field-input "
-          />
-          <datalist id="body-parts">
-            {BODY_PART_OPTIONS.map((o) => (
-              <option key={o} value={o} />
-            ))}
-          </datalist>
-        </label>
+            <label className="field">
+              <span className="field-label">Opis projektu</span>
+              <textarea
+                required
+                minLength={10}
+                rows={5}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Opisz motyw, nastrój, elementy, których chcesz uniknąć…"
+                className="field-input"
+              />
+            </label>
 
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">Rozmiar</span>
-          <input
-            required
-            list="sizes"
-            value={size}
-            onChange={(e) => setSize(e.target.value)}
-            placeholder="np. średni (5–15 cm)"
-            className="field-input "
-          />
-          <datalist id="sizes">
-            {SIZE_OPTIONS.map((o) => (
-              <option key={o} value={o} />
-            ))}
-          </datalist>
-        </label>
-
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">Styl</span>
-          <input
-            required
-            list="styles"
-            value={style}
-            onChange={(e) => setStyle(e.target.value)}
-            placeholder="np. fineline"
-            className="field-input "
-          />
-          <datalist id="styles">
-            {STYLE_OPTIONS.map((o) => (
-              <option key={o} value={o} />
-            ))}
-          </datalist>
-        </label>
-
-        <fieldset className="flex flex-col gap-2 text-sm">
-          <legend className="font-medium">Kolor</legend>
-          <div className="flex flex-wrap gap-4">
-            {COLOR_MODES.map((mode) => (
-              <label key={mode} className="flex items-center gap-2">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="field">
+                <span className="field-label">Miejsce na ciele</span>
                 <input
-                  type="radio"
-                  name="colorMode"
-                  value={mode}
-                  checked={colorMode === mode}
-                  onChange={() => setColorMode(mode)}
-                />
-                {COLOR_MODE_LABELS[mode]}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">Preferowany artysta (opcjonalnie)</span>
-          <select
-            value={preferredArtistId}
-            onChange={(e) => setPreferredArtistId(e.target.value)}
-            className="field-input "
-          >
-            <option value="">Bez preferencji</option>
-            {artists.map((a) => (
-              <option key={a.userId} value={a.userId}>
-                {a.displayName}
-                {a.styles.length ? ` — ${a.styles.join(', ')}` : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <fieldset className="panel flex flex-col gap-3">
-          <legend className="px-1 text-sm font-medium">Preferowany termin</legend>
-
-          <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium">Data</span>
-            <input
-              type="date"
-              required
-              min={minDate}
-              max={maxDate}
-              value={preferredDate}
-              onChange={(e) => setPreferredDate(e.target.value)}
-              className="field-input "
-            />
-          </label>
-
-          {preferredArtistId ? (
-            <>
-              <label className="flex flex-col gap-1.5 text-sm">
-                <span className="font-medium">Czas trwania sesji</span>
-                <select
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                  required
+                  list="body-parts"
+                  value={bodyPart}
+                  onChange={(e) => setBodyPart(e.target.value)}
+                  placeholder="np. przedramię"
                   className="field-input"
-                >
-                  {DURATION_OPTIONS.map((m) => (
-                    <option key={m} value={m}>
-                      {m} min
-                    </option>
+                />
+                <datalist id="body-parts">
+                  {BODY_PART_OPTIONS.map((o) => (
+                    <option key={o} value={o} />
                   ))}
-                </select>
+                </datalist>
               </label>
 
-              <div className="flex flex-col gap-2 text-sm">
-                <span className="font-medium">Godzina (z grafiku artysty)</span>
-                {!preferredDate ? (
-                  <p className="text-ink-muted">Najpierw wybierz datę.</p>
-                ) : loadingSlots ? (
-                  <p className="text-ink-faint">Ładowanie wolnych godzin…</p>
-                ) : slots.length === 0 ? (
-                  <p className="text-ink-muted">
-                    Brak wolnych slotów tego dnia. Wybierz inną datę albo dopisz uwagi poniżej.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {slots.map((s) => {
-                      const label = new Date(s.startsAt).toLocaleTimeString('pl-PL', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      });
-                      const active = selectedSlot === s.startsAt;
-                      return (
-                        <button
-                          key={s.startsAt}
-                          type="button"
-                          onClick={() => setSelectedSlot(s.startsAt)}
-                          className={`chip ${active ? 'chip-active' : ''}`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                <p className="text-xs text-ink-faint">
-                  To preferencja — ostateczną rezerwację zrobisz po akceptacji wyceny.
-                </p>
-              </div>
-            </>
-          ) : null}
+              <label className="field">
+                <span className="field-label">Rozmiar</span>
+                <input
+                  required
+                  list="sizes"
+                  value={size}
+                  onChange={(e) => setSize(e.target.value)}
+                  placeholder="np. średni (5–15 cm)"
+                  className="field-input"
+                />
+                <datalist id="sizes">
+                  {SIZE_OPTIONS.map((o) => (
+                    <option key={o} value={o} />
+                  ))}
+                </datalist>
+              </label>
+            </div>
 
-          <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium">Uwagi do terminu (opcjonalnie)</span>
-            <input
-              value={timeNote}
-              onChange={(e) => setTimeNote(e.target.value)}
-              placeholder="np. najlepiej po 16:00, unikam poniedziałków"
-              className="field-input "
-            />
-          </label>
-        </fieldset>
+            <label className="field">
+              <span className="field-label">Styl</span>
+              <input
+                required
+                list="styles"
+                value={style}
+                onChange={(e) => setStyle(e.target.value)}
+                placeholder="np. fineline"
+                className="field-input"
+              />
+              <datalist id="styles">
+                {STYLE_OPTIONS.map((o) => (
+                  <option key={o} value={o} />
+                ))}
+              </datalist>
+            </label>
 
-        {estimate ? (
-          <div className="rounded border border-paper-line bg-paper-soft px-4 py-3 text-sm">
-            <p className="font-medium">Szacunkowe widełki</p>
-            <p className="mt-1 text-lg font-semibold">
-              {estimate.minPln}–{estimate.maxPln} zł
-            </p>
-            <p className="mt-1 text-ink-muted">
-              Orientacyjnie ok. {estimate.suggestedSessions}{' '}
-              {estimate.suggestedSessions === 1 ? 'sesja' : 'sesje'}. Ostateczną wycenę poda artysta.
-            </p>
-          </div>
-        ) : null}
-
-        <div className="flex flex-col gap-2 text-sm">
-          <span className="font-medium">
-            Zdjęcia referencyjne (opcjonalnie, max {REFERENCE_PHOTO.maxFiles}, do {MAX_MB} MB)
-          </span>
-          <input
-            type="file"
-            accept={ACCEPT}
-            multiple
-            onChange={(e) => {
-              onFilesChange(e.target.files);
-              e.target.value = '';
-            }}
-            className="file-input"
-          />
-          {files.length > 0 ? (
-            <ul className="space-y-1 text-ink-soft">
-              {files.map((f, i) => (
-                <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-2">
-                  <span className="truncate">
-                    {f.name} ({Math.round(f.size / 1024)} KB)
-                  </span>
+            <fieldset>
+              <legend className="field-label mb-2">Kolor</legend>
+              <div className="flex flex-wrap gap-2">
+                {COLOR_MODES.map((mode) => (
                   <button
+                    key={mode}
                     type="button"
-                    onClick={() => removeFile(i)}
-                    className="btn-danger shrink-0 text-xs"
+                    onClick={() => setColorMode(mode)}
+                    className={`chip ${colorMode === mode ? 'chip-active' : ''}`}
                   >
-                    Usuń
+                    {COLOR_MODE_LABELS[mode]}
                   </button>
-                </li>
-              ))}
-            </ul>
+                ))}
+              </div>
+            </fieldset>
+          </section>
+
+          <section className="section-card flex flex-col gap-4">
+            <div>
+              <h2 className="section-title">Artysta i termin</h2>
+              <p className="mt-1 text-sm text-ink-muted">
+                Preferencje — ostateczną rezerwację zrobisz po akceptacji wyceny.
+              </p>
+            </div>
+
+            <label className="field">
+              <span className="field-label">Preferowany artysta (opcjonalnie)</span>
+              <select
+                value={preferredArtistId}
+                onChange={(e) => setPreferredArtistId(e.target.value)}
+                className="field-input"
+              >
+                <option value="">Bez preferencji</option>
+                {artists.map((a) => (
+                  <option key={a.userId} value={a.userId}>
+                    {a.displayName}
+                    {a.styles.length ? ` — ${a.styles.join(', ')}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
+              <span className="field-label">Data</span>
+              <input
+                type="date"
+                required
+                min={minDate}
+                max={maxDate}
+                value={preferredDate}
+                onChange={(e) => setPreferredDate(e.target.value)}
+                className="field-input"
+              />
+            </label>
+
+            {preferredArtistId ? (
+              <>
+                <label className="field">
+                  <span className="field-label">Czas trwania sesji</span>
+                  <select
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                    className="field-input"
+                  >
+                    {DURATION_OPTIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {m} min
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="flex flex-col gap-2">
+                  <span className="field-label">Godzina (z grafiku)</span>
+                  {!preferredDate ? (
+                    <p className="text-sm text-ink-muted">Najpierw wybierz datę.</p>
+                  ) : loadingSlots ? (
+                    <p className="text-sm text-ink-faint">Ładowanie wolnych godzin…</p>
+                  ) : slots.length === 0 ? (
+                    <p className="text-sm text-ink-muted">
+                      Brak wolnych slotów tego dnia. Wybierz inną datę albo dopisz uwagi poniżej.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {slots.map((s) => {
+                        const label = new Date(s.startsAt).toLocaleTimeString('pl-PL', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
+                        const active = selectedSlot === s.startsAt;
+                        return (
+                          <button
+                            key={s.startsAt}
+                            type="button"
+                            onClick={() => setSelectedSlot(s.startsAt)}
+                            className={`chip ${active ? 'chip-active' : ''}`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : null}
+
+            <label className="field">
+              <span className="field-label">Uwagi do terminu (opcjonalnie)</span>
+              <input
+                value={timeNote}
+                onChange={(e) => setTimeNote(e.target.value)}
+                placeholder="np. najlepiej po 16:00, unikam poniedziałków"
+                className="field-input"
+              />
+            </label>
+          </section>
+
+          {estimate ? (
+            <div className="section-card">
+              <p className="section-title">Szacunkowe widełki</p>
+              <p className="mt-3 font-display text-3xl tracking-tight text-ink">
+                {estimate.minPln}–{estimate.maxPln} zł
+              </p>
+              <p className="mt-2 text-sm text-ink-muted">
+                Orientacyjnie ok. {estimate.suggestedSessions}{' '}
+                {estimate.suggestedSessions === 1 ? 'sesja' : 'sesje'}. Ostateczną wycenę poda
+                artysta.
+              </p>
+            </div>
           ) : null}
-        </div>
 
-        {error ? (
-          <p className="alert" role="alert">
-            {error}
-          </p>
-        ) : null}
+          <section className="section-card flex flex-col gap-3">
+            <div>
+              <h2 className="section-title">Zdjęcia referencyjne</h2>
+              <p className="mt-1 text-sm text-ink-muted">
+                Opcjonalnie, max {REFERENCE_PHOTO.maxFiles} plików, do {MAX_MB} MB.
+              </p>
+            </div>
+            <input
+              type="file"
+              accept={ACCEPT}
+              multiple
+              onChange={(e) => {
+                onFilesChange(e.target.files);
+                e.target.value = '';
+              }}
+              className="file-input"
+            />
+            {files.length > 0 ? (
+              <ul className="space-y-2">
+                {files.map((f, i) => (
+                  <li
+                    key={`${f.name}-${i}`}
+                    className="list-row flex items-center justify-between gap-2 !py-2.5 text-sm"
+                  >
+                    <span className="truncate text-ink">
+                      {f.name} ({Math.round(f.size / 1024)} KB)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeFile(i)}
+                      className="btn-danger shrink-0 text-xs"
+                    >
+                      Usuń
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
 
-        <button
-          type="submit"
-          disabled={pending}
-          className="btn-primary"
-        >
-          {pending ? 'Wysyłanie…' : 'Wyślij zgłoszenie'}
-        </button>
-      </form>
+          {error ? (
+            <p className="alert" role="alert">
+              {error}
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-3 pb-6">
+            <button type="submit" disabled={pending} className="btn-primary">
+              {pending ? 'Wysyłanie…' : 'Wyślij zgłoszenie'}
+            </button>
+            <Link href="/zgloszenia" className="btn-ghost no-underline">
+              Anuluj
+            </Link>
+          </div>
+        </form>
+      </div>
     </main>
   );
 }

@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module';
 import { DocumentsModule } from './documents/documents.module';
 import { HealthModule } from './health/health.module';
 import { MailModule } from './mail/mail.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { PricingModule } from './pricing/pricing.module';
@@ -33,6 +34,7 @@ import { SubmissionsModule } from './submissions/submissions.module';
     SessionsModule,
     PaymentsModule,
     DocumentsModule,
+    NotificationsModule,
     AdminModule,
     HealthModule,
   ],

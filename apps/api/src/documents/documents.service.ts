@@ -15,16 +15,28 @@ import {
 import { createReadStream, existsSync } from 'fs';
 import { join } from 'path';
 import { AuthUser } from '../auth/types';
+import { postSubmissionSystemEvents } from '../common/submission-system-events';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   SESSION_DOCUMENT_FILE,
   SESSION_DOCUMENT_TEMPLATE_VERSIONS,
+  SESSION_DOCUMENT_TYPE_LABELS,
 } from '../storage/document-limits';
 import { StorageService } from '../storage/storage.service';
+
+const DOC_DONE: SessionDocumentStatus[] = [
+  SessionDocumentStatus.APPROVED,
+  SessionDocumentStatus.RECEIVED_ON_SITE,
+];
 
 const ALL_TYPES: SessionDocumentType[] = [
   SessionDocumentType.CONSENT,
   SessionDocumentType.HEALTH_QUESTIONNAIRE,
+];
+
+const DOCS_ACTIVE: SessionStatus[] = [
+  SessionStatus.AWAITING_DEPOSIT,
+  SessionStatus.CONFIRMED,
 ];
 
 @Injectable()
@@ -34,43 +46,114 @@ export class DocumentsService {
     private readonly storage: StorageService,
   ) {}
 
+  /**
+   * Dokumenty są raz na projekt (submission). Host = najwcześniejsza sesja projektu
+   * (albo ta, która już ma sloty dokumentów).
+   */
+  async resolveDocumentHostSessionId(sessionId: string): Promise<{
+    hostSessionId: string;
+    submissionId: string | null;
+    artistId: string;
+    clientId: string;
+  }> {
+    const session = await this.prisma.tattooSession.findUnique({ where: { id: sessionId } });
+    if (!session) throw new NotFoundException('Nie znaleziono sesji');
+
+    if (!session.submissionId) {
+      return {
+        hostSessionId: session.id,
+        submissionId: null,
+        artistId: session.artistId,
+        clientId: session.clientId,
+      };
+    }
+
+    const withDocs = await this.prisma.tattooSession.findFirst({
+      where: {
+        submissionId: session.submissionId,
+        deletedAt: null,
+        status: { not: SessionStatus.CANCELLED },
+        documents: { some: {} },
+      },
+      orderBy: [{ sessionIndex: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true, artistId: true, clientId: true },
+    });
+    if (withDocs) {
+      return {
+        hostSessionId: withDocs.id,
+        submissionId: session.submissionId,
+        artistId: withDocs.artistId,
+        clientId: withDocs.clientId,
+      };
+    }
+
+    const first = await this.prisma.tattooSession.findFirst({
+      where: {
+        submissionId: session.submissionId,
+        deletedAt: null,
+        status: { not: SessionStatus.CANCELLED },
+      },
+      orderBy: [{ sessionIndex: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true, artistId: true, clientId: true },
+    });
+
+    return {
+      hostSessionId: first?.id ?? session.id,
+      submissionId: session.submissionId,
+      artistId: first?.artistId ?? session.artistId,
+      clientId: first?.clientId ?? session.clientId,
+    };
+  }
+
   async listForSession(user: AuthUser, sessionId: string) {
     const session = await this.requireSessionAccess(user, sessionId);
-    await this.ensureSlots(sessionId);
+    const host = await this.resolveDocumentHostSessionId(session.id);
+    await this.ensureSlots(host.hostSessionId);
     const docs = await this.prisma.sessionDocument.findMany({
-      where: { sessionId },
+      where: { sessionId: host.hostSessionId },
       orderBy: { type: 'asc' },
     });
-    return Promise.all(docs.map((d) => this.toDto(user, session.artistId, session.clientId, d)));
+    return Promise.all(docs.map((d) => this.toDto(user, host.artistId, host.clientId, d)));
   }
 
   async summaryForSession(user: AuthUser, sessionId: string, artistId: string, clientId: string) {
-    await this.ensureSlots(sessionId);
+    const host = await this.resolveDocumentHostSessionId(sessionId);
+    await this.ensureSlots(host.hostSessionId);
     const docs = await this.prisma.sessionDocument.findMany({
-      where: { sessionId },
+      where: { sessionId: host.hostSessionId },
       orderBy: { type: 'asc' },
     });
     const mapped = await Promise.all(
-      docs.map((d) => this.toDto(user, artistId, clientId, d, true)),
+      docs.map((d) => this.toDto(user, host.artistId || artistId, host.clientId || clientId, d, true)),
     );
-    const missing = mapped.filter((d) => d.status === SessionDocumentStatus.MISSING).length;
+    const incomplete = mapped.filter((d) => !DOC_DONE.includes(d.status as SessionDocumentStatus));
     return {
       documents: mapped,
-      documentsMissingCount: missing,
-      documentsComplete: missing === 0,
+      documentsMissingCount: incomplete.length,
+      documentsComplete: incomplete.length === 0 && mapped.length > 0,
+      documentsOwnerSessionId: host.hostSessionId,
+      documentsScope: host.submissionId ? ('project' as const) : ('session' as const),
+      showDocumentsPanel: sessionId === host.hostSessionId,
     };
   }
 
   async markOnSite(user: AuthUser, sessionId: string, type: SessionDocumentType) {
     const session = await this.requireSessionAccess(user, sessionId);
     this.assertClientCanEdit(user, session.clientId);
-    this.assertSessionEditable(session.status);
+    await this.assertDocsEditable(session);
 
-    await this.ensureSlots(sessionId);
+    const host = await this.resolveDocumentHostSessionId(session.id);
+    await this.ensureSlots(host.hostSessionId);
     const doc = await this.prisma.sessionDocument.findUnique({
-      where: { sessionId_type: { sessionId, type } },
+      where: { sessionId_type: { sessionId: host.hostSessionId, type } },
     });
     if (!doc) throw new NotFoundException('Nie znaleziono dokumentu');
+    if (
+      doc.status === SessionDocumentStatus.APPROVED ||
+      doc.status === SessionDocumentStatus.RECEIVED_ON_SITE
+    ) {
+      throw new BadRequestException('Dokument jest już zaakceptowany');
+    }
 
     if (doc.objectKey) {
       try {
@@ -95,16 +178,23 @@ export class DocumentsService {
         receivedById: null,
       },
     });
-    return this.toDto(user, session.artistId, session.clientId, updated);
+
+    const label = SESSION_DOCUMENT_TYPE_LABELS[type] ?? type;
+    await postSubmissionSystemEvents(this.prisma, host.submissionId, user.id, [
+      `Klient oznaczył dokument do podpisania w studiu: ${label}.`,
+    ]);
+
+    return this.toDto(user, host.artistId, host.clientId, updated);
   }
 
   async markReceived(user: AuthUser, sessionId: string, type: SessionDocumentType) {
     const session = await this.requireSessionAccess(user, sessionId);
     this.assertStaffCanReceive(user, session.artistId);
 
-    await this.ensureSlots(sessionId);
+    const host = await this.resolveDocumentHostSessionId(session.id);
+    await this.ensureSlots(host.hostSessionId);
     const doc = await this.prisma.sessionDocument.findUnique({
-      where: { sessionId_type: { sessionId, type } },
+      where: { sessionId_type: { sessionId: host.hostSessionId, type } },
     });
     if (!doc) throw new NotFoundException('Nie znaleziono dokumentu');
     if (
@@ -124,7 +214,13 @@ export class DocumentsService {
         receivedById: user.id,
       },
     });
-    return this.toDto(user, session.artistId, session.clientId, updated);
+
+    const label = SESSION_DOCUMENT_TYPE_LABELS[type] ?? type;
+    await postSubmissionSystemEvents(this.prisma, host.submissionId, user.id, [
+      `Artysta potwierdził odbiór dokumentu w studiu: ${label}.`,
+    ]);
+
+    return this.toDto(user, host.artistId, host.clientId, updated);
   }
 
   async upload(
@@ -137,7 +233,7 @@ export class DocumentsService {
 
     const session = await this.requireSessionAccess(user, sessionId);
     this.assertClientCanEdit(user, session.clientId);
-    this.assertSessionEditable(session.status);
+    await this.assertDocsEditable(session);
 
     const allowed = SESSION_DOCUMENT_FILE.allowedMimeTypes as readonly string[];
     if (!allowed.includes(file.mimetype)) {
@@ -149,14 +245,23 @@ export class DocumentsService {
       );
     }
 
-    await this.ensureSlots(sessionId);
+    const host = await this.resolveDocumentHostSessionId(session.id);
+    await this.ensureSlots(host.hostSessionId);
     const existing = await this.prisma.sessionDocument.findUnique({
-      where: { sessionId_type: { sessionId, type } },
+      where: { sessionId_type: { sessionId: host.hostSessionId, type } },
     });
     if (!existing) throw new NotFoundException('Nie znaleziono dokumentu');
+    if (
+      existing.status === SessionDocumentStatus.APPROVED ||
+      existing.status === SessionDocumentStatus.RECEIVED_ON_SITE
+    ) {
+      throw new BadRequestException(
+        'Dokument jest już zaakceptowany — zresetuj go, jeśli chcesz wgrać nowy plik',
+      );
+    }
 
     const objectKey = this.storage.buildSessionDocumentKey(
-      sessionId,
+      host.hostSessionId,
       type,
       file.originalname || `${type.toLowerCase()}.pdf`,
     );
@@ -191,16 +296,90 @@ export class DocumentsService {
         receivedById: null,
       },
     });
-    return this.toDto(user, session.artistId, session.clientId, updated);
+
+    const label = SESSION_DOCUMENT_TYPE_LABELS[type] ?? type;
+    await postSubmissionSystemEvents(this.prisma, host.submissionId, user.id, [
+      `Klient przesłał dokument online: ${label}.`,
+      'Artysta powinien zaakceptować albo odrzucić plik w Rezerwacjach.',
+    ]);
+
+    return this.toDto(user, host.artistId, host.clientId, updated);
+  }
+
+  /** Artysta akceptuje dokument wgrany online */
+  async approve(user: AuthUser, sessionId: string, type: SessionDocumentType) {
+    const session = await this.requireSessionAccess(user, sessionId);
+    this.assertStaffCanReceive(user, session.artistId);
+
+    const host = await this.resolveDocumentHostSessionId(session.id);
+    await this.ensureSlots(host.hostSessionId);
+    const doc = await this.prisma.sessionDocument.findUnique({
+      where: { sessionId_type: { sessionId: host.hostSessionId, type } },
+    });
+    if (!doc) throw new NotFoundException('Nie znaleziono dokumentu');
+    if (doc.status !== SessionDocumentStatus.UPLOADED) {
+      throw new BadRequestException('Można zaakceptować tylko dokument oczekujący na weryfikację');
+    }
+
+    const updated = await this.prisma.sessionDocument.update({
+      where: { id: doc.id },
+      data: {
+        status: SessionDocumentStatus.APPROVED,
+        receivedAt: new Date(),
+        receivedById: user.id,
+      },
+    });
+
+    const label = SESSION_DOCUMENT_TYPE_LABELS[type] ?? type;
+    await postSubmissionSystemEvents(this.prisma, host.submissionId, user.id, [
+      `Artysta zaakceptował dokument: ${label}.`,
+    ]);
+
+    return this.toDto(user, host.artistId, host.clientId, updated);
+  }
+
+  /** Artysta odrzuca dokument online — klient musi wgrać ponownie */
+  async reject(user: AuthUser, sessionId: string, type: SessionDocumentType, reason?: string) {
+    const session = await this.requireSessionAccess(user, sessionId);
+    this.assertStaffCanReceive(user, session.artistId);
+
+    const host = await this.resolveDocumentHostSessionId(session.id);
+    await this.ensureSlots(host.hostSessionId);
+    const doc = await this.prisma.sessionDocument.findUnique({
+      where: { sessionId_type: { sessionId: host.hostSessionId, type } },
+    });
+    if (!doc) throw new NotFoundException('Nie znaleziono dokumentu');
+    if (doc.status !== SessionDocumentStatus.UPLOADED) {
+      throw new BadRequestException('Można odrzucić tylko dokument oczekujący na weryfikację');
+    }
+
+    const updated = await this.prisma.sessionDocument.update({
+      where: { id: doc.id },
+      data: {
+        status: SessionDocumentStatus.REJECTED,
+        receivedAt: new Date(),
+        receivedById: user.id,
+      },
+    });
+
+    const label = SESSION_DOCUMENT_TYPE_LABELS[type] ?? type;
+    const note = reason?.trim();
+    const events = [`Artysta odrzucił dokument: ${label}.`];
+    if (note) events.push(`Powód: ${note}`);
+    events.push('Wgraj poprawiony plik w Rezerwacjach.');
+    await postSubmissionSystemEvents(this.prisma, host.submissionId, user.id, events);
+
+    return this.toDto(user, host.artistId, host.clientId, updated);
   }
 
   async clearUpload(user: AuthUser, sessionId: string, type: SessionDocumentType) {
     const session = await this.requireSessionAccess(user, sessionId);
     this.assertClientCanEdit(user, session.clientId);
-    this.assertSessionEditable(session.status);
+    await this.assertDocsEditable(session);
 
+    const host = await this.resolveDocumentHostSessionId(session.id);
     const doc = await this.prisma.sessionDocument.findUnique({
-      where: { sessionId_type: { sessionId, type } },
+      where: { sessionId_type: { sessionId: host.hostSessionId, type } },
     });
     if (!doc) throw new NotFoundException('Nie znaleziono dokumentu');
 
@@ -226,7 +405,7 @@ export class DocumentsService {
         receivedById: null,
       },
     });
-    return this.toDto(user, session.artistId, session.clientId, updated);
+    return this.toDto(user, host.artistId, host.clientId, updated);
   }
 
   getTemplateFile(type: SessionDocumentType): { file: StreamableFile; fileName: string } {
@@ -270,6 +449,33 @@ export class DocumentsService {
     return session;
   }
 
+  private async assertDocsEditable(session: {
+    id: string;
+    submissionId: string | null;
+    status: SessionStatus;
+  }) {
+    if (!session.submissionId) {
+      if (
+        session.status === SessionStatus.CANCELLED ||
+        session.status === SessionStatus.COMPLETED ||
+        session.status === SessionStatus.NO_SHOW
+      ) {
+        throw new BadRequestException('Dla tej sesji nie można już zmieniać dokumentów');
+      }
+      return;
+    }
+    const active = await this.prisma.tattooSession.count({
+      where: {
+        submissionId: session.submissionId,
+        deletedAt: null,
+        status: { in: DOCS_ACTIVE },
+      },
+    });
+    if (active === 0) {
+      throw new BadRequestException('Dokumenty projektu są już zamknięte');
+    }
+  }
+
   private assertCanView(user: AuthUser, clientId: string, artistId: string) {
     if (user.role === Role.ADMIN) return;
     if (user.role === Role.CLIENT && user.id === clientId) return;
@@ -289,17 +495,6 @@ export class DocumentsService {
     throw new ForbiddenException('Tylko artysta sesji lub admin może oznaczyć odbiór');
   }
 
-  private assertSessionEditable(status: SessionStatus) {
-    if (
-      status === SessionStatus.CANCELLED ||
-      status === SessionStatus.COMPLETED ||
-      status === SessionStatus.NO_SHOW
-    ) {
-      throw new BadRequestException('Dla tej sesji nie można już zmieniać dokumentów');
-    }
-  }
-
-  /** Ankieta zdrowotna: podgląd pliku tylko artysta sesji + admin (+ klient własnego uploadu) */
   private canViewFile(
     user: AuthUser,
     type: SessionDocumentType,
@@ -309,7 +504,6 @@ export class DocumentsService {
     if (user.role === Role.ADMIN) return true;
     if (user.role === Role.ARTIST && user.id === artistId) return true;
     if (user.role === Role.CLIENT && user.id === clientId) {
-      // Klient widzi swój upload; ankieta też (własne dane)
       return true;
     }
     if (type === SessionDocumentType.HEALTH_QUESTIONNAIRE) {
@@ -342,10 +536,15 @@ export class DocumentsService {
     withUrl = true,
   ) {
     let url: string | null = null;
+    const fileStatuses: SessionDocumentStatus[] = [
+      SessionDocumentStatus.UPLOADED,
+      SessionDocumentStatus.APPROVED,
+      SessionDocumentStatus.REJECTED,
+    ];
     if (
       withUrl &&
       doc.objectKey &&
-      doc.status === SessionDocumentStatus.UPLOADED &&
+      fileStatuses.includes(doc.status) &&
       this.canViewFile(user, doc.type, artistId, clientId)
     ) {
       url = await this.storage.getSignedGetUrl(doc.objectKey);

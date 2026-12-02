@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
+import { AuthMessage, AuthShell } from '@/components/auth-form';
 import { apiFetch } from '@/lib/api';
 
 function VerifyInner() {
@@ -31,22 +32,39 @@ function VerifyInner() {
       });
   }, [token]);
 
+  if (status === 'loading') {
+    return (
+      <AuthShell>
+        <p className="eyebrow">NSM Ink</p>
+        <h1 className="font-display mt-2 text-3xl tracking-tight text-ink">Weryfikacja e-mail</h1>
+        <p className="mt-3 text-sm text-ink-muted">Potwierdzanie…</p>
+      </AuthShell>
+    );
+  }
+
   return (
-    <main className="page-narrow justify-center">
-      <h1 className="display !text-3xl">Weryfikacja e-mail</h1>
-      {status === 'loading' ? <p className="lede">Potwierdzanie…</p> : null}
-      {status === 'ok' ? <p className="panel text-sm">{message}</p> : null}
-      {status === 'error' ? <p className="alert">{message}</p> : null}
-      <Link href="/logowanie" className="btn-primary self-start">
-        Przejdź do logowania
-      </Link>
-    </main>
+    <AuthMessage
+      title={status === 'ok' ? 'E-mail potwierdzony' : 'Weryfikacja nieudana'}
+      action={
+        <Link href="/logowanie" className="btn-primary no-underline">
+          Przejdź do logowania
+        </Link>
+      }
+    >
+      {message}
+    </AuthMessage>
   );
 }
 
 export default function VerifyEmailPage() {
   return (
-    <Suspense fallback={<main className="p-16 text-center">Ładowanie…</main>}>
+    <Suspense
+      fallback={
+        <AuthShell>
+          <p className="lede">Ładowanie…</p>
+        </AuthShell>
+      }
+    >
       <VerifyInner />
     </Suspense>
   );

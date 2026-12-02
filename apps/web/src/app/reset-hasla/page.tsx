@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
-import { AuthForm, Field } from '@/components/auth-form';
+import { AuthForm, AuthMessage, AuthShell, Field } from '@/components/auth-form';
 import { apiFetch } from '@/lib/api';
 
 function ResetInner() {
@@ -15,31 +15,38 @@ function ResetInner() {
 
   if (!token) {
     return (
-      <main className="page-narrow justify-center">
-        <p className="alert">Brak tokenu resetu w odnośniku.</p>
-        <Link href="/przypomnij-haslo" className="btn-text">
-          Poproś o nowy link
-        </Link>
-      </main>
+      <AuthMessage
+        title="Link niekompletny"
+        action={
+          <Link href="/przypomnij-haslo" className="btn-primary no-underline">
+            Poproś o nowy link
+          </Link>
+        }
+      >
+        Brak tokenu resetu w odnośniku.
+      </AuthMessage>
     );
   }
 
   if (done) {
     return (
-      <main className="page-narrow justify-center">
-        <h1 className="display !text-3xl">Hasło zmienione</h1>
-        <p className="text-ink-muted">{message}</p>
-        <Link href="/logowanie" className="btn-primary self-start">
-          Zaloguj się
-        </Link>
-      </main>
+      <AuthMessage
+        title="Hasło zmienione"
+        action={
+          <Link href="/logowanie" className="btn-primary no-underline">
+            Zaloguj się
+          </Link>
+        }
+      >
+        {message}
+      </AuthMessage>
     );
   }
 
   return (
     <AuthForm
       title="Nowe hasło"
-      subtitle="Ustaw nowe hasło do konta."
+      subtitle="Ustaw nowe hasło do konta NSM Ink."
       submitLabel="Zapisz hasło"
       onSubmit={async () => {
         const res = await apiFetch<{ message: string }>('/auth/reset-password', {
@@ -65,7 +72,13 @@ function ResetInner() {
 
 export default function ResetPasswordPage() {
   return (
-    <Suspense fallback={<main className="p-16 text-center">Ładowanie…</main>}>
+    <Suspense
+      fallback={
+        <AuthShell>
+          <p className="lede">Ładowanie…</p>
+        </AuthShell>
+      }
+    >
       <ResetInner />
     </Suspense>
   );
